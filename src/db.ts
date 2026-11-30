@@ -5,13 +5,26 @@ export type Review = {
   year: number | null; km: number | null; nickname: string; city: string; title: string; body: string;
   pros: string; cons: string; usage_value: number | null; s_comfort: number; s_economy: number;
   s_reliability: number; s_cost: number; buy_again: number | null; helpful: number; created_at: number;
+  /** Genel puan, 1-5 yıldız. */
+  overall: number | null;
+  /** Konu yıldızları (sayfaya basılmadan önce eklenir). */
+  scores?: Record<string, number>;
 };
+export type TopicScore = { topic: string; avg: number; n: number };
+export type Rating = { avg: number | null; n: number };
 export type Issue = {
   id: number; category: string; brand: string; brand_slug: string; model: string; model_slug: string;
   title: string; body: string; km: number | null; nickname: string; me_too: number; created_at: number;
 };
 export type ModelStats = {
-  reviews: number; comfort: number | null; economy: number | null; reliability: number | null; cost: number | null;
+  /** Puan veren kişi sayısı. */
+  reviews: number;
+  /** Yazılı yorum bırakanlar. */
+  written: number;
+  overall: number | null;
+  /** 1..5 yıldız dağılımı: dist[0] = 1 yıldız sayısı. */
+  dist: number[];
+  topics: TopicScore[];
   usage: number | null; usageCount: number; againYes: number; againNo: number;
   /** "Sende var mı?" cevapları. */
   ownerYes: number; ownerNo: number;
@@ -44,15 +57,79 @@ export async function topIssues(db: Db, limit = 6) {
 }
 
 export async function modelStats(db: Db, cat: string, b: string, m: string): Promise<ModelStats> {
-  const [agg, poll] = await db.batch([
-    db.prepare(`SELECT COUNT(*)::int AS reviews, AVG(s_comfort)::float8 AS comfort, AVG(s_economy)::float8 AS economy, AVG(s_reliability)::float8 AS reliability, AVG(s_cost)::float8 AS cost, AVG(usage_value)::float8 AS usage, COUNT(usage_value)::int AS "usageCount" FROM ya_reviews WHERE status='live' AND category=? AND brand_slug=? AND model_slug=?`).bind(cat, b, m),
+  const [agg, dist, topics, poll] = await db.batch([
+    db.prepare(`SELECT COUNT(*)::int AS reviews, COUNT(*) FILTER (WHERE body <> '')::int AS written, AVG(overall)::float8 AS overall, AVG(usage_value)::float8 AS usage, COUNT(usage_value)::int AS "usageCount" FROM ya_reviews WHERE status='live' AND category=? AND brand_slug=? AND model_slug=?`).bind(cat, b, m),
+    db.prepare(`SELECT overall AS s, COUNT(*)::int AS n FROM ya_reviews WHERE status='live' AND category=? AND brand_slug=? AND model_slug=? AND overall IS NOT NULL GROUP BY overall`).bind(cat, b, m),
+    topicQuery(db, "s.category=? AND s.brand_slug=? AND s.model_slug=?", [cat, b, m]),
     pollQuery(db, modelKey(cat, b, m)),
   ]);
   const a = (agg.results[0] ?? {}) as Record<string, number | null>;
+  const d = [0, 0, 0, 0, 0];
+  for (const r of dist.results) { const k = Number(r.s); if (k >= 1 && k <= 5) d[k - 1] = Number(r.n); }
   return {
-    reviews: Number(a.reviews ?? 0), comfort: a.comfort ?? null, economy: a.economy ?? null, reliability: a.reliability ?? null,
-    cost: a.cost ?? null, usage: a.usage ?? null, usageCount: Number(a.usageCount ?? 0), ...pollCounts(poll.results),
+    reviews: Number(a.reviews ?? 0), written: Number(a.written ?? 0), overall: a.overall ?? null, dist: d,
+    topics: topics.results as TopicScore[],
+    usage: a.usage ?? null, usageCount: Number(a.usageCount ?? 0), ...pollCounts(poll.results),
   };
+}
+
+/** Konu ortalamaları; yalnızca yayında olan değerlendirmeler sayılır. */
+function topicQuery(db: Db, where: string, params: unknown[]) {
+  return db.prepare(
+    `SELECT s.topic, AVG(s.stars)::float8 AS avg, COUNT(*)::int AS n FROM ya_scores s
+     JOIN ya_reviews r ON r.id = s.review_id AND r.status='live' WHERE ${where} GROUP BY s.topic`,
+  ).bind(...params);
+}
+
+/** Kartlarda gösterilecek konu yıldızları: yorum id → konu → yıldız. */
+export async function reviewScores(db: Db, ids: number[]) {
+  const out: Record<number, Record<string, number>> = {};
+  if (!ids.length) return out;
+  const rows = (await db.prepare(`SELECT review_id, topic, stars FROM ya_scores WHERE review_id IN (${ids.map(() => "?").join(",")})`).bind(...ids).all<{ review_id: number; topic: string; stars: number }>()).results;
+  for (const r of rows) (out[r.review_id] ??= {})[r.topic] = r.stars;
+  return out;
+}
+
+/** Yorum listesine konu yıldızlarını ekler. */
+export async function withScores(db: Db, reviews: Review[]) {
+  const map = await reviewScores(db, reviews.map((r) => r.id));
+  for (const r of reviews) r.scores = map[r.id] ?? {};
+  return reviews;
+}
+
+/** Marka sayfası: markanın genel ortalaması, konu ortalamaları ve model başına puan. */
+export async function brandStats(db: Db, cat: string, b: string) {
+  const [agg, topics, models] = await db.batch([
+    db.prepare("SELECT AVG(overall)::float8 AS avg, COUNT(overall)::int AS n FROM ya_reviews WHERE status='live' AND category=? AND brand_slug=?").bind(cat, b),
+    topicQuery(db, "s.category=? AND s.brand_slug=?", [cat, b]),
+    db.prepare("SELECT model_slug AS slug, AVG(overall)::float8 AS avg, COUNT(overall)::int AS n FROM ya_reviews WHERE status='live' AND category=? AND brand_slug=? GROUP BY model_slug").bind(cat, b),
+  ]);
+  const a = (agg.results[0] ?? {}) as { avg: number | null; n: number };
+  const byModel: Record<string, Rating> = {};
+  for (const r of models.results as { slug: string; avg: number | null; n: number }[]) byModel[r.slug] = { avg: r.avg, n: r.n };
+  return { overall: { avg: a.avg ?? null, n: Number(a.n ?? 0) } as Rating, topics: topics.results as TopicScore[], byModel };
+}
+
+/** Kategori sayfası: marka başına genel puan. */
+export async function brandRatings(db: Db, cat: string) {
+  const rows = (await db.prepare("SELECT brand_slug AS slug, AVG(overall)::float8 AS avg, COUNT(overall)::int AS n FROM ya_reviews WHERE status='live' AND category=? GROUP BY brand_slug").bind(cat).all<{ slug: string; avg: number | null; n: number }>()).results;
+  return Object.fromEntries(rows.map((r) => [r.slug, { avg: r.avg, n: r.n } as Rating]));
+}
+
+export type RankRow = { brand: string; brand_slug: string; model: string; model_slug: string; category: string; avg: number; n: number };
+
+/** Puan sıralaması: topic = "genel" ise genel puan, değilse o konunun yıldızları. by = model ya da marka. */
+export async function ranking(db: Db, cat: string, topic: string, by: "model" | "marka", limit = 50) {
+  const group = by === "marka" ? "r.category, r.brand, r.brand_slug" : "r.category, r.brand, r.brand_slug, r.model_slug";
+  const modelCols = by === "marka" ? "'' AS model, '' AS model_slug" : "MIN(r.model) AS model, r.model_slug";
+  const sql = topic === "genel"
+    ? `SELECT r.category, r.brand, r.brand_slug, ${modelCols}, AVG(r.overall)::float8 AS avg, COUNT(*)::int AS n FROM ya_reviews r WHERE r.status='live' AND r.category=? AND r.overall IS NOT NULL GROUP BY ${group}`
+    : `SELECT r.category, r.brand, r.brand_slug, ${modelCols}, AVG(s.stars)::float8 AS avg, COUNT(*)::int AS n FROM ya_scores s JOIN ya_reviews r ON r.id=s.review_id AND r.status='live' WHERE s.category=? AND s.topic=? GROUP BY ${group}`;
+  const stmt = topic === "genel" ? db.prepare(sql).bind(cat) : db.prepare(sql).bind(cat, topic);
+  const rows = (await stmt.all<RankRow>()).results;
+  // Az puanlı araçlar tek bir 5 yıldızla zirveye çıkmasın: ortalama, birkaç orta (3) puanla dengelenerek sıralanır.
+  const w = (r: RankRow) => (r.avg * r.n + 3 * 3) / (r.n + 3);
+  return rows.sort((x, y) => w(y) - w(x) || y.n - x.n).slice(0, limit);
 }
 
 /** İki soru: 'owner' (sende var mı?) ve 'again' (alır mıydın?). Aynı cihazın iki cevabı eşleştirilir. */

@@ -83,6 +83,14 @@
     });
   });
 
+  // Puan sıralaması: seçim değişince sayfayı yenile
+  document.querySelectorAll("[data-autosubmit]").forEach(function (el) {
+    el.addEventListener("change", function () {
+      if (el.name === "kategori") { var k = el.form.querySelector('[name="konu"]'); if (k) k.value = "genel"; }
+      el.form.submit();
+    });
+  });
+
   // Sıfır fiyatlar: arama, filtre, sıralama
   var table = document.getElementById("mkt-table");
   if (table) {
@@ -170,7 +178,8 @@
         }
       });
     }
-    cat.addEventListener("change", function () { load(true); });
+    // Her kategorinin konu listesi farklı: kategori değişince form o kategoriyle yeniden açılır.
+    cat.addEventListener("change", function () { location.href = "/yorum-yaz?kategori=" + encodeURIComponent(cat.value); });
     brand.addEventListener("change", fillModels);
     model.addEventListener("change", syncFree);
     load(false);
@@ -180,10 +189,40 @@
     var counter = form.querySelector('[data-count-for="metin"]');
     function count() {
       var n = body.value.trim().length;
-      counter.textContent = n < 60 ? (60 - n) + " karakter daha" : n + " karakter";
-      counter.classList.toggle("ok", n >= 60);
+      counter.textContent = n === 0 ? "Yazarsan en az 20 karakter" : n < 20 ? (20 - n) + " karakter daha" : n + " karakter";
+      counter.classList.toggle("ok", n >= 20);
     }
     body.addEventListener("input", count);
     count();
+
+    // Yıldız seçimi: seçilen yıldızın anlamını yaz, kaç konuya puan verildiğini say.
+    var words = ["", "Çok kötü", "Kötü", "Orta", "İyi", "Çok iyi"];
+    var minTopics = Number(form.getAttribute("data-min-topics") || 3);
+    var topicBox = document.getElementById("f-topics");
+    var topicCount = form.querySelector(".topic-count");
+    function syncStars() {
+      form.querySelectorAll(".star-field").forEach(function (fs) {
+        var on = fs.querySelector("input:checked");
+        var out = fs.querySelector(".star-word");
+        var v = on ? Number(on.value) : 0;
+        fs.setAttribute("data-v", String(v));
+        if (out) out.textContent = v ? words[v] : "";
+      });
+      var n = topicBox ? topicBox.querySelectorAll('input:checked:not([value=""])').length : 0;
+      if (topicCount) {
+        topicCount.textContent = n >= minTopics ? n + " konu puanlandı ✓" : n + " / " + minTopics + " konu";
+        topicCount.classList.toggle("ok", n >= minTopics);
+      }
+      return n;
+    }
+    form.addEventListener("change", function (e) { if (e.target.type === "radio") syncStars(); });
+    syncStars();
+    form.addEventListener("submit", function (e) {
+      if (syncStars() < minTopics) {
+        e.preventDefault();
+        toast("En az " + minTopics + " konuya yıldız ver");
+        if (topicBox) topicBox.scrollIntoView({ block: "center", behavior: "smooth" });
+      }
+    });
   }
 })();

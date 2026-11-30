@@ -1,7 +1,8 @@
-import type { Issue, ModelStats, Review } from "../db.js";
+import type { Issue, ModelStats, RankRow, Rating, Review, TopicScore } from "../db.js";
+import { MIN_TOPICS, topicsFor } from "../data/topics.js";
 import { categories, type Category, modelsFor, slugify } from "../data/categories.js";
-import { IssueRow, modelHref, PollWidget, ReviewCard, Scorecard } from "./components.js";
-import { Breadcrumb, Change, Icon, Plate, tl } from "./layout.js";
+import { IssueRow, modelHref, PollWidget, RatingLine, ReviewCard, Scorecard, StarInput, Stars } from "./components.js";
+import { Breadcrumb, Change, fmt1, Icon, Plate, tl } from "./layout.js";
 import { movers, rows as marketRows, type Row } from "../data/market/index.js";
 import type { ModelHistory } from "../data/market/types.js";
 
@@ -14,7 +15,7 @@ const popular: [string, string, string][] = [
 export function Home(p: {
   latest: Review[]; issues: Issue[]; board: { target: string; name: string; yes: number; total: number }[];
   counts: Record<string, number>; totals: { reviews: number; issues: number; votes: number };
-  helpfulMine: Record<string, number>; metooMine: Record<string, number>;
+  helpfulMine: Record<string, number>; metooMine: Record<string, number>; top: RankRow[];
 }) {
   return (
     <>
@@ -55,6 +56,16 @@ export function Home(p: {
         </div>
       </section>
 
+      {p.top.length ? (
+        <section class="wrap section" aria-labelledby="top-h">
+          <div class="sec-head">
+            <h2 id="top-h">En yüksek puanlı otomobiller</h2>
+            <a href="/puan-siralamasi">Tüm sıralama</a>
+          </div>
+          <RankList rows={p.top} by="model" />
+        </section>
+      ) : null}
+
       <section class="wrap section" aria-labelledby="cats-h">
         <div class="sec-head">
           <h2 id="cats-h">Kategoriler</h2>
@@ -65,13 +76,13 @@ export function Home(p: {
       <section class="wrap section two-col">
         <div>
           <div class="sec-head">
-            <h2>Son deneyimler</h2>
+            <h2>Son puanlar</h2>
             <a href="/son-yorumlar">Hepsi</a>
           </div>
           {p.latest.length ? (
             <div class="review-list">{p.latest.map((r) => <ReviewCard r={r} showVehicle voted={p.helpfulMine[String(r.id)] != null} />)}</div>
           ) : (
-            <Empty title="İlk deneyimi sen yaz" text="Kullandığın aracı anlat; sonra gelenler senin yazdığına bakarak karar verecek." href="/yorum-yaz" cta="Deneyimini yaz" />
+            <Empty title="İlk puanı sen ver" text="Kullandığın aracın motoruna, şanzımanına, kaportasına ayrı ayrı yıldız ver; sonra gelenler buna bakarak karar verecek." href="/yorum-yaz" cta="Puan ver" />
           )}
         </div>
         <aside class="side">
@@ -131,8 +142,9 @@ export function CategoriesPage(p: { counts: Record<string, number> }) {
   );
 }
 
-export function CategoryPage(p: { cat: Category; counts: Record<string, number>; latest: Review[]; helpfulMine: Record<string, number> }) {
-  const brands = Object.keys(p.cat.brands).sort((a, b) => (p.counts[slugify(b)] ?? 0) - (p.counts[slugify(a)] ?? 0) || a.localeCompare(b, "tr"));
+export function CategoryPage(p: { cat: Category; ratings: Record<string, Rating>; latest: Review[]; helpfulMine: Record<string, number> }) {
+  const n = (b: string) => p.ratings[slugify(b)]?.n ?? 0;
+  const brands = Object.keys(p.cat.brands).sort((a, b) => n(b) - n(a) || a.localeCompare(b, "tr"));
   return (
     <div class="wrap page">
       <Breadcrumb items={[{ href: "/kategoriler", label: "Kategoriler" }, { label: p.cat.name }]} />
@@ -140,21 +152,22 @@ export function CategoryPage(p: { cat: Category; counts: Record<string, number>;
       <div class="filter-row">
         <label for="brand-filter" class="sr">Marka ara</label>
         <input id="brand-filter" type="search" placeholder="Marka ara" data-filter=".brand-grid li" />
-        <a class="btn btn-yellow" href={`/yorum-yaz?kategori=${p.cat.slug}`}>Bu kategoride deneyim yaz</a>
+        <a class="btn btn-ghost" href={`/puan-siralamasi?kategori=${p.cat.slug}`}>Puan sıralaması</a>
+        <a class="btn btn-yellow" href={`/yorum-yaz?kategori=${p.cat.slug}`}>Puan ver</a>
       </div>
       <ul class="brand-grid">
         {brands.map((b) => (
           <li data-name={b.toLocaleLowerCase("tr")}>
             <a href={`/${p.cat.slug}/${slugify(b)}`}>
               <b>{b}</b>
-              {p.counts[slugify(b)] ? <small>{p.counts[slugify(b)]} deneyim</small> : null}
+              <RatingLine avg={p.ratings[slugify(b)]?.avg ?? null} n={n(b)} />
             </a>
           </li>
         ))}
       </ul>
       {p.latest.length ? (
         <section class="section">
-          <h2 class="sub-h">{p.cat.short} kategorisinde son deneyimler</h2>
+          <h2 class="sub-h">{p.cat.short} kategorisinde son puanlar</h2>
           <div class="review-list">{p.latest.map((r) => <ReviewCard r={r} showVehicle voted={p.helpfulMine[String(r.id)] != null} />)}</div>
         </section>
       ) : null}
@@ -162,12 +175,27 @@ export function CategoryPage(p: { cat: Category; counts: Record<string, number>;
   );
 }
 
-export function BrandPage(p: { cat: Category; brand: string; models: { name: string; slug: string; n: number }[] }) {
+export function BrandPage(p: {
+  cat: Category; brand: string; models: { name: string; slug: string; n: number; avg: number | null }[];
+  stats: { overall: Rating; topics: TopicScore[] };
+}) {
   const b = slugify(p.brand);
+  const rateHref = `/yorum-yaz?kategori=${p.cat.slug}&marka=${encodeURIComponent(p.brand)}`;
   return (
     <div class="wrap page">
       <Breadcrumb items={[{ href: `/${p.cat.slug}`, label: p.cat.short }, { label: p.brand }]} />
-      <Plate as="h1" text={p.brand.toUpperCase()} size="l" />
+      <div class="model-head">
+        <div>
+          <Plate as="h1" text={p.brand.toUpperCase()} size="l" />
+          {p.stats.overall.n ? <p class="head-rating"><RatingLine avg={p.stats.overall.avg} n={p.stats.overall.n} size="m" /> <span>marka ortalaması</span></p> : null}
+        </div>
+        <div class="model-actions"><a class="btn btn-yellow" href={rateHref}>{p.brand} aracına puan ver</a></div>
+      </div>
+      {p.stats.overall.n ? (
+        <div class="brand-card">
+          <Scorecard title={`${p.brand} karnesi`} category={p.cat.slug} overall={p.stats.overall.avg} n={p.stats.overall.n} topics={p.stats.topics} rankHref={`/puan-siralamasi?kategori=${p.cat.slug}&tur=marka`} />
+        </div>
+      ) : null}
       {p.models.length ? (
         <>
           <div class="filter-row">
@@ -177,15 +205,14 @@ export function BrandPage(p: { cat: Category; brand: string; models: { name: str
           <ul class="model-grid">
             {p.models.map((m) => (
               <li data-name={m.name.toLocaleLowerCase("tr")}>
-                <a href={`/${p.cat.slug}/${b}/${m.slug}`}><b>{m.name}</b>{m.n ? <small>{m.n} deneyim</small> : null}</a>
+                <a href={`/${p.cat.slug}/${b}/${m.slug}`}><b>{m.name}</b><RatingLine avg={m.avg} n={m.n} /></a>
               </li>
             ))}
           </ul>
         </>
       ) : (
-        <Empty title={`${p.brand} için henüz model sayfası yok`} text="Kullandığın modeli yaz; ilk deneyimle birlikte model sayfası açılır." href={`/yorum-yaz?kategori=${p.cat.slug}&marka=${encodeURIComponent(p.brand)}`} cta="Deneyimini yaz" />
+        <Empty title={`${p.brand} için henüz model sayfası yok`} text="Kullandığın modeli yaz; ilk puanla birlikte model sayfası açılır." href={rateHref} cta="Puan ver" />
       )}
-      <p class="brand-foot"><a class="btn btn-yellow" href={`/yorum-yaz?kategori=${p.cat.slug}&marka=${encodeURIComponent(p.brand)}`}>{p.brand} deneyimini yaz</a></p>
     </div>
   );
 }
@@ -205,9 +232,12 @@ export function ModelPage(p: {
     <div class="wrap page">
       <Breadcrumb items={[{ href: `/${p.cat.slug}`, label: p.cat.short }, { href: `/${p.cat.slug}/${p.b}`, label: p.brand }, { label: p.model }]} />
       <div class="model-head">
-        <Plate as="h1" text={name.toUpperCase()} size="l" />
+        <div>
+          <Plate as="h1" text={name.toUpperCase()} size="l" />
+          {p.stats.reviews ? <p class="head-rating"><RatingLine avg={p.stats.overall} n={p.stats.reviews} size="m" /> <a href="#karne-h">karneyi gör</a></p> : null}
+        </div>
         <div class="model-actions">
-          <a class="btn btn-yellow" href={writeHref}>Deneyimini yaz</a>
+          <a class="btn btn-yellow" href={writeHref}>Puan ver</a>
           <button class="btn btn-ghost" type="button" data-share={name}>Paylaş</button>
         </div>
       </div>
@@ -219,15 +249,18 @@ export function ModelPage(p: {
         </p>
       ) : null}
       <nav class="tabs" aria-label="Bölümler">
+        <a href="#genel">Puanlar</a>
         {p.pkgs.length ? <a href="#paketler">Fiyatlar</a> : null}
         {p.history ? <a href="#kasa">Kasa geçmişi</a> : null}
-        <a href="#yorumlar">Deneyimler ({p.reviews.length})</a>
+        <a href="#yorumlar">Yorumlar ({p.stats.written})</a>
         <a href="#sorunlar">Kronik sorunlar ({p.issues.length})</a>
       </nav>
 
-      <div class={`model-top${p.stats.reviews ? "" : " solo"}`} id="genel">
+      <div class="model-top" id="genel">
+        <Scorecard title={`${p.model} karnesi`} category={p.cat.slug} overall={p.stats.overall} n={p.stats.reviews} dist={p.stats.dist} topics={p.stats.topics}
+          usageLabel={p.cat.usageLabel} usageUnit={p.cat.usageUnit} usage={p.stats.usage} usageCount={p.stats.usageCount} rateHref={writeHref}
+          rankHref={`/puan-siralamasi?kategori=${p.cat.slug}`} />
         <PollWidget cat={p.cat.slug} b={p.b} m={p.m} name={p.model} poll={p.stats} mineOwner={p.ownerMine} mineAgain={p.againMine} />
-        {p.stats.reviews ? <Scorecard stats={p.stats} usageLabel={p.cat.usageLabel} usageUnit={p.cat.usageUnit} /> : null}
       </div>
 
       {p.pkgs.length ? (
@@ -253,7 +286,7 @@ export function ModelPage(p: {
       <div class="two-col model-body">
         <section aria-labelledby="yorumlar">
           <div class="sec-head">
-            <h2 id="yorumlar">Deneyimler <span class="count">{p.reviews.length}</span></h2>
+            <h2 id="yorumlar">Puanlar ve yorumlar <span class="count">{p.reviews.length}</span></h2>
             {p.reviews.length > 1 ? (
               <div class="sort" role="group" aria-label="Sırala">
                 <a href={`${here}?sira=faydali#yorumlar`} aria-current={p.sort === "faydali" ? "true" : undefined}>En faydalı</a>
@@ -264,7 +297,7 @@ export function ModelPage(p: {
           {p.reviews.length ? (
             <div class="review-list">{p.reviews.map((r) => <ReviewCard r={r} voted={p.helpfulMine[String(r.id)] != null} />)}</div>
           ) : (
-            <Empty title={`${name} için ilk deneyimi sen yaz`} text="Kaç km'de, hangi yılda, ne yaşadın? Kısa da olsa işe yarar." href={writeHref} cta="Deneyimini yaz" />
+            <Empty title={`${name} için ilk puanı sen ver`} text="Motoruna, şanzımanına, kaportasına ayrı ayrı yıldız ver. İstersen birkaç cümle de yaz." href={writeHref} cta="Puan ver" />
           )}
         </section>
 
@@ -361,24 +394,14 @@ export function WritePage(p: { cat: Category; brand: string; model: string; erro
   const models = p.brand ? modelsFor(p.cat, p.brand) : [];
   const modelInList = !p.model || models.includes(p.model);
   const year = new Date().getFullYear();
-  const scoreRow = (name: string, label: string, low: string, high: string) => (
-    <fieldset class="score-field">
-      <legend>{label}</legend>
-      <div class="seg">
-        {[1, 2, 3, 4, 5].map((n) => (
-          <label><input type="radio" name={name} value={String(n)} required checked={v[name] === String(n)} /><span>{n}</span></label>
-        ))}
-      </div>
-      <p class="seg-ends"><span>{low}</span><span>{high}</span></p>
-    </fieldset>
-  );
+  const topics = topicsFor(p.cat.slug);
   return (
     <div class="wrap page narrow">
-      <Breadcrumb items={[{ label: "Deneyimini yaz" }]} />
-      <h1 class="page-h">Deneyimini yaz</h1>
-      <p class="page-lead">Üyelik gerekmez.</p>
+      <Breadcrumb items={[{ label: "Puan ver" }]} />
+      <h1 class="page-h">Aracına puan ver</h1>
+      <p class="page-lead">Üyelik gerekmez. Genel puanı ver, sonra bildiğin konulara 1'den 5'e yıldız ver. Yorum yazmak isteğe bağlı.</p>
       {p.error ? <p class="form-error" role="alert">{p.error}</p> : null}
-      <form class="form" method="post" action="/yorum" id="write-form">
+      <form class="form" method="post" action="/yorum" id="write-form" data-min-topics={String(MIN_TOPICS)}>
         <FormGuard t={p.formTime} />
         <fieldset class="block">
           <legend>Araç</legend>
@@ -413,12 +436,15 @@ export function WritePage(p: { cat: Category; brand: string; model: string; erro
         </fieldset>
 
         <fieldset class="block">
-          <legend>Puanların</legend>
-          <div class="score-grid">
-            {scoreRow("p_konfor", "Konfor", "Yorucu", "Çok rahat")}
-            {scoreRow("p_ekonomi", "Yakıt / enerji", "Çok yakıyor", "Çok az")}
-            {scoreRow("p_saglamlik", "Sağlamlık", "Sürekli arıza", "Hiç sorun yok")}
-            {scoreRow("p_maliyet", "Bakım maliyeti", "Çok pahalı", "Çok uygun")}
+          <legend>Genel puan</legend>
+          <StarInput name="genel" label="Bu araca genel olarak kaç yıldız verirsin?" value={v.genel} big />
+        </fieldset>
+
+        <fieldset class="block">
+          <legend>Konu konu puanla</legend>
+          <p class="block-note">En az {MIN_TOPICS} konuya yıldız ver. Bilmediğin konuyu “Bilmiyorum”da bırak. <span class="topic-count" aria-live="polite" /></p>
+          <div class="topic-grid" id="f-topics">
+            {topics.map((t) => <StarInput name={`k_${t.key}`} label={t.label} hint={t.hint} value={v[`k_${t.key}`]} optional />)}
           </div>
           <fieldset class="again-field">
             <legend>Tekrar alır mıydın?</legend>
@@ -428,17 +454,84 @@ export function WritePage(p: { cat: Category; brand: string; model: string; erro
         </fieldset>
 
         <fieldset class="block">
-          <legend>Deneyimin</legend>
-          <label>Tek cümleyle özetle<input name="baslik" required minlength={8} maxlength={90} placeholder="Örn. Şehir içinde ekonomik, uzun yolda yorucu" value={v.baslik ?? ""} /></label>
-          <label>Anlat
-            <textarea name="metin" required minlength={60} maxlength={4000} rows={7} placeholder="Ne kadar süredir kullanıyorsun? Neyi seviyorsun, seni ne yordu? Serviste ne yaşadın?">{v.metin ?? ""}</textarea>
-            <small class="counter" data-count-for="metin">En az 60 karakter</small>
+          <legend>Yorumun <span class="opt">(isteğe bağlı)</span></legend>
+          <label><span class="lbl">Tek cümleyle özetle</span><input name="baslik" maxlength={90} placeholder="Örn. Motoru sağlam, şanzımanı 80 binde yenilendi" value={v.baslik ?? ""} /></label>
+          <label><span class="lbl">Anlat</span>
+            <textarea name="metin" maxlength={4000} rows={6} placeholder="Ne kadar süredir kullanıyorsun? Puanlarını neden böyle verdin? Serviste ne yaşadın?">{v.metin ?? ""}</textarea>
+            <small class="counter" data-count-for="metin">Yazarsan en az 20 karakter</small>
           </label>
+        </fieldset>
+
+        <fieldset class="block">
+          <legend>Gönder</legend>
           <label>Rumuz<input name="rumuz" required minlength={2} maxlength={30} placeholder="Örn. Mert34" value={v.rumuz ?? ""} /></label>
           <label class="check"><input type="checkbox" name="onay" required /> <span>Bu aracı gerçekten kullandım. <a href="/kurallar">Topluluk kurallarını</a> ve <a href="/gizlilik">KVKK metnini</a> okudum.</span></label>
         </fieldset>
-        <button class="btn btn-blue btn-big" type="submit">Deneyimimi yayımla</button>
+        <button class="btn btn-blue btn-big" type="submit">Puanımı gönder</button>
       </form>
+    </div>
+  );
+}
+
+/** Sıralama listesi: sıra, araç, yıldız, ortalama, puan sayısı. */
+export function RankList(p: { rows: RankRow[]; by: "model" | "marka" }) {
+  return (
+    <ol class="rank">
+      {p.rows.map((r, i) => {
+        const href = p.by === "marka" ? `/${r.category}/${r.brand_slug}` : `/${r.category}/${r.brand_slug}/${r.model_slug}`;
+        return (
+          <li>
+            <a href={href}>
+              <span class="rank-no">{i + 1}</span>
+              <span class="rank-name"><b>{r.brand}</b>{p.by === "model" ? ` ${r.model}` : ""}</span>
+              <Stars value={r.avg} size="s" />
+              <b class="rank-val">{fmt1(r.avg)}</b>
+              <small class="rank-n">{r.n} puan</small>
+            </a>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+export function RankingPage(p: { cat: Category; topic: string; by: "model" | "marka"; rows: RankRow[] }) {
+  const topics = topicsFor(p.cat.slug);
+  const topicName = p.topic === "genel" ? "Genel puan" : topics.find((t) => t.key === p.topic)?.label ?? "";
+  const q = (o: { kategori?: string; konu?: string; tur?: string }) => {
+    const kategori = o.kategori ?? p.cat.slug, konu = o.konu ?? p.topic, tur = o.tur ?? p.by;
+    return `/puan-siralamasi?kategori=${kategori}${konu !== "genel" ? `&konu=${konu}` : ""}${tur === "marka" ? "&tur=marka" : ""}`;
+  };
+  return (
+    <div class="wrap page">
+      <Breadcrumb items={[{ label: "Puan sıralaması" }]} />
+      <h1 class="page-h">Puan sıralaması</h1>
+      <p class="page-lead">Sahiplerinin verdiği yıldızlara göre. Az puan alan araçlar tek bir 5 yıldızla zirveye çıkmasın diye sıralamada puan sayısı da hesaba katılır.</p>
+      <form class="rank-filter" method="get" action="/puan-siralamasi">
+        <label>Kategori
+          <select name="kategori" data-autosubmit>
+            {categories.map((c) => <option value={c.slug} selected={c.slug === p.cat.slug}>{c.name}</option>)}
+          </select>
+        </label>
+        <label>Konu
+          <select name="konu" data-autosubmit>
+            <option value="genel" selected={p.topic === "genel"}>Genel puan</option>
+            {topics.map((t) => <option value={t.key} selected={t.key === p.topic}>{t.label}</option>)}
+          </select>
+        </label>
+        <div class="seg-chips" role="group" aria-label="Neye göre">
+          <a class={p.by === "model" ? "on" : ""} href={q({ tur: "model" })}>Modeller</a>
+          <a class={p.by === "marka" ? "on" : ""} href={q({ tur: "marka" })}>Markalar</a>
+        </div>
+        {p.by === "marka" ? <input type="hidden" name="tur" value="marka" /> : null}
+        <noscript><button class="btn btn-blue" type="submit">Göster</button></noscript>
+      </form>
+      <h2 class="sub-h">{p.cat.name} · {topicName}</h2>
+      {p.rows.length ? (
+        <RankList rows={p.rows} by={p.by} />
+      ) : (
+        <Empty title="Bu konuda henüz puan yok" text="Kullandığın aracın bu konusuna yıldız ver; sıralama ilk puanla oluşur." href={`/yorum-yaz?kategori=${p.cat.slug}`} cta="Puan ver" />
+      )}
     </div>
   );
 }
@@ -449,7 +542,7 @@ export function ListPage(p: { title: string; lead: string; reviews?: Review[]; i
       <Breadcrumb items={[{ label: p.title }]} />
       <h1 class="page-h">{p.title}</h1>
       <p class="page-lead">{p.lead}</p>
-      {p.reviews ? (p.reviews.length ? <div class="review-list wide">{p.reviews.map((r) => <ReviewCard r={r} showVehicle voted={p.helpfulMine?.[String(r.id)] != null} />)}</div> : <Empty title="Henüz deneyim yok" text="İlk deneyimi sen yaz." href="/yorum-yaz" cta="Deneyimini yaz" />) : null}
+      {p.reviews ? (p.reviews.length ? <div class="review-list wide">{p.reviews.map((r) => <ReviewCard r={r} showVehicle voted={p.helpfulMine?.[String(r.id)] != null} />)}</div> : <Empty title="Henüz puan yok" text="İlk puanı sen ver." href="/yorum-yaz" cta="Puan ver" />) : null}
       {p.issues ? (p.issues.length ? <ul class="issue-list wide">{p.issues.map((i) => <IssueRow i={i} showVehicle voted={p.metooMine?.[String(i.id)] != null} />)}</ul> : <Empty title="Henüz sorun bildirilmedi" text="Aracında tekrarlayan bir arıza varsa model sayfasından bildir." href="/kategoriler" cta="Aracımı bul" />) : null}
     </div>
   );
@@ -470,7 +563,7 @@ export function SearchPage(p: { q: string; hits: { cat: Category; brand: string;
         p.hits.length ? (
           <ul class="hits">{p.hits.map((h) => <li><a href={h.href}><b>{h.brand}{h.model ? ` ${h.model}` : ""}</b><span>{h.cat.short}</span></a></li>)}</ul>
         ) : (
-          <Empty title="Bu isimle bir araç bulamadık" text="Yazımı kontrol et ya da kategoriden markanı seç. Listede olmayan bir modelse deneyimini yazarken adını kendin girebilirsin." href="/yorum-yaz" cta="Deneyimini yaz" />
+          <Empty title="Bu isimle bir araç bulamadık" text="Yazımı kontrol et ya da kategoriden markanı seç. Listede olmayan bir modelse puan verirken adını kendin girebilirsin." href="/yorum-yaz" cta="Puan ver" />
         )
       ) : null}
     </div>

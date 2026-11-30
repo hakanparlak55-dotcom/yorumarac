@@ -2,9 +2,10 @@ import { Hono, type Context } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
 import type { Child } from "hono/jsx";
 import {
-  againBoard, brandCounts, categoryCounts, modelCounts, modelIssues, modelKey, modelReviews,
-  modelStats, myVotes, now, pollStats, recentReviews, siteTotals, topIssues,
+  againBoard, brandRatings, brandStats, categoryCounts, modelCounts, modelIssues, modelKey, modelReviews,
+  modelStats, myVotes, now, pollStats, ranking, recentReviews, siteTotals, topIssues, withScores,
 } from "./db.js";
+import { MIN_TOPICS, topicsFor } from "./data/topics.js";
 import { PollWidget } from "./views/components.js";
 import { type Db, getDb, NO_DB } from "./sql.js";
 import { checkForm, formStamp, sameOrigin, securityHeaders } from "./security.js";
@@ -13,7 +14,7 @@ import { historyFor } from "./data/market/history.js";
 import { brandBySlug, categories, categoryBySlug, modelsFor, slugify } from "./data/categories.js";
 import { Layout, ORIGIN, SITE } from "./views/layout.js";
 import {
-  BrandPage, CategoriesPage, CategoryPage, Home, ListPage, ModelPage, SearchPage, TextPage, WritePage,
+  BrandPage, CategoriesPage, CategoryPage, Home, ListPage, ModelPage, RankingPage, SearchPage, TextPage, WritePage,
 } from "./views/pages.js";
 import { MarketPage } from "./views/market.js";
 
@@ -35,7 +36,8 @@ app.use("*", async (c, next) => {
 });
 
 const flashes: Record<string, string> = {
-  yorum: "Deneyimin yayımlandı. Teşekkürler!",
+  yorum: "Puanın kaydedildi. Teşekkürler!",
+  zaten: "Bu araca bu cihazdan zaten puan vermişsin. Bir araca bir kez puan verilebilir.",
   sorun: "Sorun bildirildi. Aynı sorunu yaşayanlar artık “Ben de yaşadım” diyebilir.",
 };
 
@@ -101,23 +103,24 @@ async function boardWithNames(db: Db) {
 
 app.get("/", async (c) => {
   const db = getDb();
-  const [latest, issues, board, counts, totals] = await Promise.all([
-    recentReviews(db, 6), topIssues(db, 5), boardWithNames(db), categoryCounts(db), siteTotals(db),
+  const [latest, issues, board, counts, totals, top] = await Promise.all([
+    recentReviews(db, 6).then((r) => withScores(db, r)), topIssues(db, 5), boardWithNames(db), categoryCounts(db), siteTotals(db),
+    ranking(db, "otomobil", "genel", "model", 8),
   ]);
   const voter = c.get("voter");
   const [helpfulMine, metooMine] = await Promise.all([
     myVotes(db, voter, "helpful", latest.map((r) => String(r.id))),
     myVotes(db, voter, "metoo", issues.map((i) => String(i.id))),
   ]);
-  return page(c, SITE, "/", <Home latest={latest} issues={issues} board={board} counts={counts} totals={totals} helpfulMine={helpfulMine} metooMine={metooMine} />);
+  return page(c, SITE, "/", <Home latest={latest} issues={issues} board={board} counts={counts} totals={totals} helpfulMine={helpfulMine} metooMine={metooMine} top={top} />);
 });
 
 app.get("/kategoriler", async (c) => page(c, "Araç kategorileri", "/kategoriler", <CategoriesPage counts={await categoryCounts(getDb())} />));
 
 app.get("/son-yorumlar", async (c) => {
-  const reviews = await recentReviews(getDb(), 40);
+  const reviews = await withScores(getDb(), await recentReviews(getDb(), 40));
   const mine = await myVotes(getDb(), c.get("voter"), "helpful", reviews.map((r) => String(r.id)));
-  return page(c, "Son deneyimler", "/son-yorumlar", <ListPage title="Son deneyimler" lead="Tüm kategorilerde en son yazılan sürücü deneyimleri." reviews={reviews} helpfulMine={mine} />);
+  return page(c, "Son puanlar", "/son-yorumlar", <ListPage title="Son puanlar" lead="Tüm kategorilerde araç sahiplerinin en son verdiği yıldızlar ve yorumlar." reviews={reviews} helpfulMine={mine} />);
 });
 
 app.get("/kronik-sorunlar", async (c) => {
@@ -164,18 +167,19 @@ app.get("/yorum-yaz", async (c) => {
   const brandQ = c.req.query("marka") ?? "";
   const brand = Object.keys(cat.brands).find((b) => b === brandQ) ?? "";
   const model = brand ? clean(c.req.query("model"), 60) : "";
-  return page(c, "Deneyimini yaz", "/yorum-yaz", <WritePage cat={cat} brand={brand} model={model} formTime={await formStamp()} />, { noindex: true });
+  return page(c, "Puan ver", "/yorum-yaz", <WritePage cat={cat} brand={brand} model={model} formTime={await formStamp()} />, { noindex: true });
 });
 
 app.get("/kurallar", (c) => page(c, "Topluluk kuralları", "/kurallar", <TextPage title="Topluluk kuralları" paras={[
   "Sadece kendi kullandığın ya da kullandığın dönemde yakından bildiğin araçları anlat. Duyduklarını değil, yaşadıklarını yaz.",
   "Hakaret, kişisel bilgi (telefon, plaka, adres), reklam ve bağlantı içeren içerikler kaldırılır. Bir firmayı ya da servisi eleştirebilirsin; iftira ve kanıtsız suçlama yapma.",
-  "Aynı aracı tekrar tekrar yorumlama, oy toplamak için sahte deneyim yazma. Bu tür kayıtlar uyarısız silinir.",
+  "Bir araca bir kez puan ver. Aynı aracı tekrar tekrar puanlama, puanı yükseltmek ya da düşürmek için sahte değerlendirme yapma. Bu tür kayıtlar uyarısız silinir.",
+  "Puanını kendi deneyimine göre ver: bir konuyu bilmiyorsan “Bilmiyorum”da bırak.",
   "Uygunsuz bulduğun bir içeriği “Bildir” düğmesiyle bize ilet. Bildirimler incelenir.",
 ]} />));
 
 app.get("/gizlilik", (c) => page(c, "Gizlilik ve KVKK", "/gizlilik", <TextPage title="Gizlilik ve KVKK" paras={[
-  "YorumAraç üyelik istemez. Yazdığın deneyim, sorun bildirimi ve rumuzun herkese açık olarak yayımlanır. Gerçek adını, telefonunu ya da plakanı yazma.",
+  "YorumAraç üyelik istemez. Verdiğin puanlar, yazdığın yorum, sorun bildirimi ve rumuzun herkese açık olarak yayımlanır. Gerçek adını, telefonunu ya da plakanı yazma.",
   "Aynı cihazdan tekrar oy verilmesini engellemek için tarayıcına rastgele bir kimlik çerezi (ya_id) yerleştirilir. Bu çerez seni kişisel olarak tanımlamaz.",
   "Spam ve kötüye kullanımı önlemek için IP adresin tek yönlü olarak şifrelenir (hash) ve yalnızca bu amaçla saklanır; açık IP adresi kaydedilmez.",
   "Yayımlanan bir içeriğinin kaldırılmasını istersen merhaba@yorumarac.com adresine yaz; içeriğin bağlantısını ekle.",
@@ -184,7 +188,7 @@ app.get("/gizlilik", (c) => page(c, "Gizlilik ve KVKK", "/gizlilik", <TextPage t
 app.get("/robots.txt", (c) => c.text(`User-agent: *\nAllow: /\nDisallow: /api/\nSitemap: ${ORIGIN}/sitemap.xml\n`));
 
 app.get("/sitemap.xml", async (c) => {
-  const urls = new Set<string>(["/", "/kategoriler", "/son-yorumlar", "/kronik-sorunlar"]);
+  const urls = new Set<string>(["/", "/kategoriler", "/son-yorumlar", "/kronik-sorunlar", "/puan-siralamasi", "/sifir-arac-fiyatlari"]);
   for (const cat of categories) urls.add(`/${cat.slug}`);
   const rows = (await getDb().prepare("SELECT DISTINCT category, brand_slug, model_slug FROM ya_reviews WHERE status='live'").all<{ category: string; brand_slug: string; model_slug: string }>()).results;
   for (const r of rows) { urls.add(`/${r.category}/${r.brand_slug}`); urls.add(`/${r.category}/${r.brand_slug}/${r.model_slug}`); }
@@ -200,32 +204,40 @@ app.post("/yorum", async (c) => {
   const brand = Object.keys(cat.brands).find((b) => b === f.marka) ?? "";
   const model = clean(f.model === "__diger" ? f.model_serbest : f.model, 60);
   const formTime = await formStamp();
-  const fail = (msg: string) => page(c, "Deneyimini yaz", "/yorum-yaz", <WritePage cat={cat} brand={brand} model={model} error={msg} values={f} formTime={formTime} />, { status: 400, noindex: true });
+  const fail = (msg: string) => page(c, "Puan ver", "/yorum-yaz", <WritePage cat={cat} brand={brand} model={model} error={msg} values={f} formTime={formTime} />, { status: 400, noindex: true });
   const guard = await checkForm(f);
   if (guard === "bot") return c.redirect("/?ok=yorum", 303); // bota başarılı gibi görün
   if (guard === "expired") return fail("Formun süresi doldu. Bilgilerin duruyor, tekrar gönder.");
   if (!brand) return fail("Markayı listeden seç.");
   if (model.length < 1) return fail("Modeli seç ya da adını yaz.");
+  const overall = score(f.genel);
+  if (!overall) return fail("Araca 1 ile 5 arasında genel puan ver.");
+  const topicStars = topicsFor(cat.slug).map((t) => ({ key: t.key, stars: score(f[`k_${t.key}`]) })).filter((t) => t.stars);
+  if (topicStars.length < MIN_TOPICS) return fail(`En az ${MIN_TOPICS} konuya yıldız ver (şu an ${topicStars.length}).`);
+  if (f.tekrar !== "1" && f.tekrar !== "0") return fail("Tekrar alır mıydın sorusunu cevapla.");
   const title = clean(f.baslik, 90), body = clean(f.metin, 4000).replace(/\r/g, "");
-  if (title.length < 8) return fail("Özet cümlesi en az 8 karakter olmalı.");
-  if (body.length < 60) return fail("Deneyimin en az 60 karakter olmalı. Biraz daha anlatır mısın?");
+  if (body && body.length < 20) return fail("Yorum yazdıysan en az 20 karakter olsun ya da boş bırak.");
+  if (title && title.length < 4) return fail("Özet cümlesi çok kısa.");
   const nick = clean(f.rumuz, 30);
   if (nick.length < 2) return fail("Bir rumuz yaz.");
-  const s = [score(f.p_konfor), score(f.p_ekonomi), score(f.p_saglamlik), score(f.p_maliyet)];
-  if (s.some((x) => !x)) return fail("Dört başlığın hepsine 1 ile 5 arasında puan ver.");
-  if (f.tekrar !== "1" && f.tekrar !== "0") return fail("Tekrar alır mıydın sorusunu cevapla.");
   if (!f.onay) return fail("Kuralları onaylaman gerekiyor.");
-  if (linkCount(body + title + (f.artilar ?? "") + (f.eksiler ?? "")) > 0) return fail("Deneyimlere bağlantı eklenemez.");
+  if (linkCount(body + title) > 0) return fail("Yorumlara bağlantı eklenemez.");
+  const bSlug = slugify(brand), mSlug = slugify(model) || "model";
+  const voter = c.get("voter");
+  const dupe = await getDb().prepare("SELECT id FROM ya_reviews WHERE voter=? AND category=? AND brand_slug=? AND model_slug=? AND status='live' LIMIT 1").bind(voter, cat.slug, bSlug, mSlug).first<{ id: number }>();
+  if (dupe) return c.redirect(`/${cat.slug}/${bSlug}/${mSlug}?ok=zaten#yorum-${dupe.id}`, 303);
   const ip = await ipHash(c);
   const recent = await getDb().prepare("SELECT COUNT(*)::int AS n FROM ya_reviews WHERE ip_hash=? AND created_at>?").bind(ip, now() - 3600).first<{ n: number }>();
-  if ((recent?.n ?? 0) >= 5) return fail("Kısa sürede çok fazla deneyim gönderildi. Biraz sonra tekrar dene.");
-  const bSlug = slugify(brand), mSlug = slugify(model) || "model";
+  if ((recent?.n ?? 0) >= 5) return fail("Kısa sürede çok fazla puan gönderildi. Biraz sonra tekrar dene.");
   const year = intOrNull(f.yil, 1900, new Date().getFullYear() + 1);
   const km = intOrNull(f.km, 0, 5_000_000);
   const usage = cat.usageLabel ? floatOrNull(f.tuketim, 0.1, 2000) : null;
+  // Eski dört puan sütunu (s_*) artık kullanılmıyor; yeni kayıtlarda 0. Konu yıldızları ya_scores'ta.
   const res = await getDb().prepare(
-    "INSERT INTO ya_reviews (category,brand,brand_slug,model,model_slug,year,km,nickname,city,title,body,pros,cons,usage_value,s_comfort,s_economy,s_reliability,s_cost,buy_again,ip_hash,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id",
-  ).bind(cat.slug, brand, bSlug, model, mSlug, year, km, nick, clean(f.sehir, 30), title, body, clean(f.artilar, 500), clean(f.eksiler, 500), usage, s[0], s[1], s[2], s[3], Number(f.tekrar), ip, now()).run();
+    "INSERT INTO ya_reviews (category,brand,brand_slug,model,model_slug,year,km,nickname,city,title,body,pros,cons,usage_value,s_comfort,s_economy,s_reliability,s_cost,buy_again,ip_hash,created_at,overall,voter) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,0,0,0,?,?,?,?,?) RETURNING id",
+  ).bind(cat.slug, brand, bSlug, model, mSlug, year, km, nick, "", title, body, "", "", usage, Number(f.tekrar), ip, now(), overall, voter).run();
+  const id = res.meta.last_row_id;
+  await getDb().batch(topicStars.map((t) => getDb().prepare("INSERT INTO ya_scores (review_id,category,brand_slug,model_slug,topic,stars) VALUES (?,?,?,?,?,?) ON CONFLICT DO NOTHING").bind(id, cat.slug, bSlug, mSlug, t.key, t.stars)));
   // Deneyim yazan aracın sahibidir; "tekrar alırım" cevabı da ankete sayılır.
   const key = modelKey(cat.slug, bSlug, mSlug);
   const upsert = "INSERT INTO ya_votes (kind,target,voter,value,created_at,ip_hash) VALUES (?,?,?,?,?,?) ON CONFLICT(kind,target,voter) DO UPDATE SET value=excluded.value";
@@ -233,7 +245,7 @@ app.post("/yorum", async (c) => {
     getDb().prepare(upsert).bind("owner", key, c.get("voter"), 1, now(), ip),
     getDb().prepare(upsert).bind("again", key, c.get("voter"), Number(f.tekrar), now(), ip),
   ]);
-  return c.redirect(`/${cat.slug}/${bSlug}/${mSlug}?ok=yorum#yorum-${res.meta.last_row_id}`, 303);
+  return c.redirect(`/${cat.slug}/${bSlug}/${mSlug}?ok=yorum#yorum-${id}`, 303);
 });
 
 app.post("/sorun", async (c) => {
@@ -331,27 +343,40 @@ app.get("/sifir-arac-fiyatlari", (c) => {
   });
 });
 
+app.get("/puan-siralamasi", async (c) => {
+  const cat = categoryBySlug(c.req.query("kategori") ?? "") ?? categories[0];
+  const konu = c.req.query("konu") ?? "genel";
+  const topic = konu === "genel" || topicsFor(cat.slug).some((t) => t.key === konu) ? konu : "genel";
+  const by = c.req.query("tur") === "marka" ? "marka" : "model";
+  const rows = await ranking(getDb(), cat.slug, topic, by, 50);
+  const tname = topic === "genel" ? "" : ` ${topicsFor(cat.slug).find((t) => t.key === topic)?.label.toLocaleLowerCase("tr")}`;
+  return page(c, `En iyi${tname} puanlı ${cat.name.toLocaleLowerCase("tr")}`, "/puan-siralamasi", <RankingPage cat={cat} topic={topic} by={by} rows={rows} />, {
+    description: `${cat.name} kategorisinde sahiplerin verdiği yıldızlara göre${tname || " genel"} puan sıralaması.`,
+  });
+});
+
 // ---------- Kategori / marka / model ----------
 
 app.get("/:cat", async (c) => {
   const cat = categoryBySlug(c.req.param("cat"));
   if (!cat) return notFound(c);
-  const [counts, latest] = await Promise.all([brandCounts(getDb(), cat.slug), recentReviews(getDb(), 6, cat.slug)]);
+  const [ratings, latest] = await Promise.all([brandRatings(getDb(), cat.slug), recentReviews(getDb(), 6, cat.slug).then((r) => withScores(getDb(), r))]);
   const mine = await myVotes(getDb(), c.get("voter"), "helpful", latest.map((r) => String(r.id)));
-  return page(c, `${cat.name} yorumları`, `/${cat.slug}`, <CategoryPage cat={cat} counts={counts} latest={latest} helpfulMine={mine} />, { description: `${cat.name}: sahiplerinden gerçek deneyimler, kronik sorunlar ve marka marka karşılaştırma.` });
+  return page(c, `${cat.name} puanları ve yorumları`, `/${cat.slug}`, <CategoryPage cat={cat} ratings={ratings} latest={latest} helpfulMine={mine} />, { description: `${cat.name}: sahiplerinin verdiği yıldız puanları, marka marka karşılaştırma ve kronik sorunlar.` });
 });
 
 app.get("/:cat/:brand", async (c) => {
   const cat = categoryBySlug(c.req.param("cat"));
   const brand = cat ? brandBySlug(cat, c.req.param("brand")) : undefined;
   if (!cat || !brand) return notFound(c);
-  const counted = await modelCounts(getDb(), cat.slug, slugify(brand));
-  const map = new Map<string, { name: string; slug: string; n: number }>();
-  for (const m of modelsFor(cat, brand)) map.set(slugify(m), { name: m, slug: slugify(m), n: 0 });
-  for (const r of marketRows) if (r.category === cat.slug && r.brand === brand && !map.has(slugify(r.model))) map.set(slugify(r.model), { name: r.model, slug: slugify(r.model), n: 0 });
-  for (const r of counted) map.set(r.slug, { name: map.get(r.slug)?.name ?? r.model, slug: r.slug, n: r.n });
+  const [counted, stats] = await Promise.all([modelCounts(getDb(), cat.slug, slugify(brand)), brandStats(getDb(), cat.slug, slugify(brand))]);
+  const map = new Map<string, { name: string; slug: string; n: number; avg: number | null }>();
+  for (const m of modelsFor(cat, brand)) map.set(slugify(m), { name: m, slug: slugify(m), n: 0, avg: null });
+  for (const r of marketRows) if (r.category === cat.slug && r.brand === brand && !map.has(slugify(r.model))) map.set(slugify(r.model), { name: r.model, slug: slugify(r.model), n: 0, avg: null });
+  for (const r of counted) map.set(r.slug, { name: map.get(r.slug)?.name ?? r.model, slug: r.slug, n: stats.byModel[r.slug]?.n ?? r.n, avg: stats.byModel[r.slug]?.avg ?? null });
   const models = [...map.values()].sort((a, b) => b.n - a.n || a.name.localeCompare(b.name, "tr", { numeric: true }));
-  return page(c, `${brand} ${cat.short.toLocaleLowerCase("tr")} yorumları`, `/${cat.slug}/${slugify(brand)}`, <BrandPage cat={cat} brand={brand} models={models} />, { description: `${brand} sahiplerinin ${cat.name.toLocaleLowerCase("tr")} deneyimleri, model model kronik sorunlar ve tekrar alır mısın oyları.` });
+  const rate = stats.overall.n ? ` Ortalama ${stats.overall.avg!.toLocaleString("tr-TR", { maximumFractionDigits: 1 })} yıldız (${stats.overall.n} puan).` : "";
+  return page(c, `${brand} ${cat.short.toLocaleLowerCase("tr")} puanları ve yorumları`, `/${cat.slug}/${slugify(brand)}`, <BrandPage cat={cat} brand={brand} models={models} stats={stats} />, { description: `${brand} sahiplerinin model model verdiği yıldızlar: motor, şanzıman, kaporta ve daha fazlası.${rate}` });
 });
 
 app.get("/:cat/:brand/:model", async (c) => {
@@ -360,7 +385,7 @@ app.get("/:cat/:brand/:model", async (c) => {
   if (!res) return notFound(c);
   const sort = c.req.query("sira") === "yeni" ? "yeni" : "faydali";
   const db = getDb();
-  const [stats, reviews, issues] = await Promise.all([modelStats(db, cs, bs, ms), modelReviews(db, cs, bs, ms, sort), modelIssues(db, cs, bs, ms)]);
+  const [stats, reviews, issues] = await Promise.all([modelStats(db, cs, bs, ms), modelReviews(db, cs, bs, ms, sort).then((r) => withScores(db, r)), modelIssues(db, cs, bs, ms)]);
   const voter = c.get("voter");
   const [owner, again, helpfulMine, metooMine] = await Promise.all([
     myVotes(db, voter, "owner", [modelKey(cs, bs, ms)]),
@@ -370,8 +395,9 @@ app.get("/:cat/:brand/:model", async (c) => {
   ]);
   const name = `${res.brand} ${res.model}`;
   const total = stats.againYes + stats.againNo;
-  const desc = `${name} sahipleri ne diyor? ${stats.reviews} gerçek kullanıcı deneyimi, ${issues.length} kronik sorun bildirimi${total ? `, oy verenlerin %${Math.round((stats.againYes / total) * 100)}'i alırım diyor` : ""}.`;
-  return page(c, `${name} yorumları ve kronik sorunları`, `/${cs}/${bs}/${ms}`, (
+  const stars = stats.reviews && stats.overall != null ? `${stats.overall.toLocaleString("tr-TR", { maximumFractionDigits: 1 })} yıldız (${stats.reviews} puan)` : "henüz puan yok";
+  const desc = `${name} sahiplerinden puanlar: ${stars}. Motor, şanzıman, kaporta ve diğer konularda ayrı ayrı yıldızlar, ${issues.length} kronik sorun bildirimi${total ? `, oy verenlerin %${Math.round((stats.againYes / total) * 100)}'i alırım diyor` : ""}.`;
+  return page(c, `${name} puanları, yorumları ve kronik sorunları`, `/${cs}/${bs}/${ms}`, (
     <ModelPage cat={res.cat} brand={res.brand} model={res.model} b={bs} m={ms} stats={stats} reviews={reviews} issues={issues} sort={sort} ownerMine={owner[modelKey(cs, bs, ms)]} againMine={again[modelKey(cs, bs, ms)]} helpfulMine={helpfulMine} metooMine={metooMine} pkgs={modelRows(cs, bs, ms)} history={historyFor(`${cs}/${bs}/${ms}`)} formTime={await formStamp()} />
   ), { description: desc });
 });

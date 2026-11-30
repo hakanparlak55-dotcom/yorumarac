@@ -33,6 +33,25 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS ya_reports (
     id SERIAL PRIMARY KEY, kind TEXT NOT NULL, target_id INTEGER NOT NULL, reason TEXT NOT NULL DEFAULT '',
     voter TEXT NOT NULL, created_at BIGINT NOT NULL)`,
+  // ---- Yıldız puanlama (30 Kasım 2026) ----
+  // overall: genel puan (1-5). voter: aynı cihazın aynı modele ikinci kez puan vermesini engeller.
+  `ALTER TABLE ya_reviews ADD COLUMN IF NOT EXISTS overall INTEGER`,
+  `ALTER TABLE ya_reviews ADD COLUMN IF NOT EXISTS voter TEXT NOT NULL DEFAULT ''`,
+  `CREATE INDEX IF NOT EXISTS ya_reviews_voter ON ya_reviews (voter, category, brand_slug, model_slug)`,
+  // Konu bazında yıldızlar: bir değerlendirmenin her konusu bir satır.
+  `CREATE TABLE IF NOT EXISTS ya_scores (
+    review_id INTEGER NOT NULL, category TEXT NOT NULL, brand_slug TEXT NOT NULL, model_slug TEXT NOT NULL,
+    topic TEXT NOT NULL, stars INTEGER NOT NULL, PRIMARY KEY (review_id, topic))`,
+  `CREATE INDEX IF NOT EXISTS ya_scores_model ON ya_scores (category, brand_slug, model_slug, topic)`,
+  // Eski dört puanı (konfor, yakıt, sağlamlık, bakım) konulara taşı; genel puanı dördünün ortalaması yap. Bir kez çalışır.
+  `INSERT INTO ya_scores (review_id, category, brand_slug, model_slug, topic, stars)
+    SELECT id, category, brand_slug, model_slug, t.topic, t.stars FROM ya_reviews r
+    CROSS JOIN LATERAL (VALUES ('konfor', r.s_comfort), (CASE WHEN r.category='elektrikli' THEN 'menzil' ELSE 'yakit' END, r.s_economy),
+      ('saglamlik', r.s_reliability), ('bakim', r.s_cost)) AS t(topic, stars)
+    WHERE r.overall IS NULL AND t.stars BETWEEN 1 AND 5
+    ON CONFLICT DO NOTHING`,
+  `UPDATE ya_reviews SET overall = GREATEST(1, LEAST(5, ROUND((s_comfort + s_economy + s_reliability + s_cost) / 4.0)))
+    WHERE overall IS NULL AND s_comfort > 0`,
 ];
 
 function toPg(sql: string) {

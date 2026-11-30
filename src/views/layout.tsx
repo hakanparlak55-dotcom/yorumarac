@@ -49,8 +49,8 @@ function Ticker() {
 }
 
 export function Layout(props: { title: string; description?: string; path: string; children: Child; flash?: string; noindex?: boolean }) {
-  const fullTitle = props.title === SITE ? `${SITE} · Sürücülerin gerçek araç deneyimleri` : `${props.title} | ${SITE}`;
-  const desc = props.description ?? "Otomobilden motosiklete, tekneden traktöre her araç için sahiplerinin gerçek deneyimleri, kronik sorunlar ve gerçek tüketim değerleri.";
+  const fullTitle = props.title === SITE ? `${SITE} · Araç sahiplerinden yıldız puanları ve yorumlar` : `${props.title} | ${SITE}`;
+  const desc = props.description ?? "Otomobilden motosiklete her araç için sahiplerinin verdiği yıldız puanları: motor, şanzıman, kaporta ve daha fazlası. Yorumlar, kronik sorunlar ve gerçek tüketim.";
   return (
     <html lang="tr">
       <head>
@@ -67,8 +67,8 @@ export function Layout(props: { title: string; description?: string; path: strin
         <meta property="og:locale" content="tr_TR" />
         <meta name="theme-color" content="#1d4fb5" />
         <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-        <link rel="preload" href="/fonts/barlow-condensed-latin-ext-800-normal.woff2" as="font" type="font/woff2" crossorigin="" />
-        <link rel="stylesheet" href="/app.css?v=3" />
+        <link rel="preload" href="/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin="" />
+        <link rel="stylesheet" href="/app.css?v=4" />
       </head>
       <body>
         <a class="skip" href="#icerik">İçeriğe geç</a>
@@ -83,10 +83,11 @@ export function Layout(props: { title: string; description?: string; path: strin
             </form>
             <nav class="head-nav" aria-label="Ana menü">
               <a class="hot" href="/sifir-arac-fiyatlari">Sıfır araç fiyatları</a>
+              <a href="/puan-siralamasi">Puan sıralaması</a>
               <a href="/kategoriler">Kategoriler</a>
               <a href="/kronik-sorunlar">Kronik sorunlar</a>
             </nav>
-            <a class="btn btn-yellow head-cta" href="/yorum-yaz">Deneyimini yaz</a>
+            <a class="btn btn-yellow head-cta" href="/yorum-yaz">Puan ver</a>
           </div>
         </header>
         <Ticker />
@@ -101,7 +102,8 @@ export function Layout(props: { title: string; description?: string; path: strin
               <ul class="foot-links">
                 <li><a href="/kategoriler">Kategoriler</a></li>
                 <li><a href="/sifir-arac-fiyatlari">Sıfır araç fiyatları</a></li>
-                <li><a href="/son-yorumlar">Son deneyimler</a></li>
+                <li><a href="/puan-siralamasi">Puan sıralaması</a></li>
+                <li><a href="/son-yorumlar">Son puanlar</a></li>
                 <li><a href="/kurallar">Topluluk kuralları</a></li>
                 <li><a href="/gizlilik">Gizlilik ve KVKK</a></li>
                 <li><a href="mailto:merhaba@yorumarac.com">merhaba@yorumarac.com</a></li>
@@ -110,7 +112,7 @@ export function Layout(props: { title: string; description?: string; path: strin
           </div>
           <div class="wrap foot-bottom">© {new Date().getFullYear()} {SITE}</div>
         </footer>
-        <script src="/app.js?v=3" defer></script>
+        <script src="/app.js?v=4" defer></script>
       </body>
     </html>
   );
