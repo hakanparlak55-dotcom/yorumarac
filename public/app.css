@@ -649,6 +649,11 @@ p{margin:0}
 .pop-editor{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--muted)}
 .pop-editor b{color:var(--blue);font-size:14px}
 
+.pop-more{margin-top:12px}
+.pop-more summary{display:inline-flex;align-items:center;min-height:44px;padding:0 18px;border:1px solid var(--line);border-radius:8px;background:#fff;font-weight:700;cursor:pointer;list-style:none}
+.pop-more summary::-webkit-details-marker{display:none}
+.pop-more summary:hover{border-color:var(--ink)}
+.pop-more[open] summary{margin-bottom:12px}
 @media (max-width:1020px){.movers{grid-template-columns:1fr}}
 @media (max-width:640px){
   .ticker{font-size:13px}

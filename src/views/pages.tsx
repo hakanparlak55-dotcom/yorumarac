@@ -11,7 +11,13 @@ export const popular: [string, string, string][] = [
   ["otomobil", "Fiat", "Egea"], ["otomobil", "Renault", "Clio"], ["otomobil", "Toyota", "Corolla"],
   ["otomobil", "TOGG", "T10X"], ["otomobil", "Volkswagen", "Passat"], ["otomobil", "Hyundai", "i20"],
   ["otomobil", "Dacia", "Sandero"], ["otomobil", "Peugeot", "2008"],
+  ["otomobil", "Renault", "Megane Sedan"], ["otomobil", "Renault", "Duster"], ["otomobil", "Toyota", "Yaris"],
+  ["otomobil", "Hyundai", "Tucson"], ["otomobil", "Volkswagen", "Golf"], ["otomobil", "Peugeot", "3008"],
+  ["otomobil", "Fiat", "Egea Cross"], ["otomobil", "Renault", "Captur"], ["otomobil", "Toyota", "C-HR"],
+  ["otomobil", "Hyundai", "Bayon"], ["otomobil", "Volkswagen", "T-Roc"], ["otomobil", "TOGG", "T10F"],
 ];
+/** Ana sayfada ilk açılışta görünen model kartı sayısı; kalanlar "Daha fazla model" ile açılır. */
+const POPULAR_SHOWN = 12;
 
 export function Home(p: {
   latest: Review[]; issues: Issue[]; board: { target: string; name: string; yes: number; total: number }[];
@@ -68,7 +74,7 @@ export function Home(p: {
           <a href="/sifir-arac-fiyatlari">Tüm modeller</a>
         </div>
         <ul class="pop-grid">
-          {cards.map((k) => (
+          {cards.slice(0, POPULAR_SHOWN).map((k) => (
             <li>
               <a class="pop-main" href={k.href}>
                 <Plate text={k.name.toUpperCase()} size="s" as="span" />
@@ -87,6 +93,31 @@ export function Home(p: {
             </li>
           ))}
         </ul>
+        {cards.length > POPULAR_SHOWN ? (
+          <details class="pop-more">
+            <summary>Daha fazla model göster ({cards.length - POPULAR_SHOWN})</summary>
+            <ul class="pop-grid">
+              {cards.slice(POPULAR_SHOWN).map((k) => (
+            <li>
+              <a class="pop-main" href={k.href}>
+                <Plate text={k.name.toUpperCase()} size="s" as="span" />
+                {k.r?.n ? (
+                  <span class="pop-rate" data-avg-for={k.key}><b>{fmt1(k.r.avg)}</b><Stars value={k.r.avg} size="s" /><small>{k.r.n} puan</small></span>
+                ) : (
+                  <span class="pop-rate none" data-avg-for={k.key}><Stars value={0} size="s" /><small>Henüz puan yok</small></span>
+                )}
+                {k.ed ? <span class="pop-editor" title="Yapay zekâ ile hazırlandı; sahiplerin puanına karışmaz">Editör puanı <b>{fmt1(k.ed.overall)}</b> <Stars value={k.ed.overall} size="s" /></span> : null}
+                {k.cheapest ? <span class="pop-price">Sıfır <b>{tl(k.cheapest.price)}</b>'den <Change value={k.cheapest.change} /></span> : null}
+              </a>
+              <div class="pop-cta">
+                <QuickStars target={k.key} mine={k.mine} label={k.r?.n ? "Sen de puanla" : "İlk puanı ver"} />
+                <a class="pop-detail" href={k.rate}>Ayrıntılı</a>
+              </div>
+            </li>
+              ))}
+            </ul>
+          </details>
+        ) : null}
       </section>
 
       {t.hot.length ? (
