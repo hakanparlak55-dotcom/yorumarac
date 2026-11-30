@@ -25,6 +25,26 @@ export function RatingLine(props: { avg: number | null; n: number; size?: "s" | 
   );
 }
 
+/** Hızlı puan: tek dokunuşla 1-5 yıldız. Ayrıntılı puan verilmişse sadece gösterir. */
+export function QuickStars(props: { target: string; mine?: { kind: string; overall: number }; label?: string; reload?: boolean; detailHref?: string }) {
+  const m = props.mine;
+  if (m?.kind === "full") {
+    return <p class="qs-done"><Stars value={m.overall} size="s" /> <span>Bu araca {m.overall} yıldız verdin</span></p>;
+  }
+  return (
+    <div class="qs-box" data-quick={props.target} data-reload={props.reload ? "1" : undefined}>
+      <span class="qs-label">{props.label ?? "Hızlı puan ver"}</span>
+      <span class="qs" role="group" aria-label="Hızlı puan, 1 ile 5 yıldız">
+        {[1, 2, 3, 4, 5].map((n) => (
+          <button type="button" class={m && n <= m.overall ? "on" : ""} data-quick-value={String(n)} aria-label={`${n} yıldız ver, ${starWords[n]}`} aria-pressed={m?.overall === n ? "true" : "false"} title={starWords[n]} />
+        ))}
+      </span>
+      <span class="qs-note" aria-live="polite">{m ? `Puanın: ${m.overall}` : ""}</span>
+      {props.detailHref ? <a class="qs-detail" href={props.detailHref}>Ayrıntılı puan ver</a> : null}
+    </div>
+  );
+}
+
 /** Formdaki yıldız seçici. optional ise "Bilmiyorum" seçeneği de olur ve varsayılan odur. */
 export function StarInput(props: { name: string; label: string; hint?: string; value?: string; optional?: boolean; big?: boolean }) {
   const checked = props.value ?? (props.optional ? "" : undefined);

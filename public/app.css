@@ -592,8 +592,6 @@ p{margin:0}
 .pop-rate small{font-size:13px;color:var(--muted)}
 .pop-price{font-size:14px;color:var(--muted)}
 .pop-price b{color:var(--ink)}
-.pop-cta{display:block;padding:11px 16px;border-top:1px solid var(--line-2);background:var(--yellow-50);font-weight:700;font-size:15px;color:var(--ink);text-decoration:none}
-.pop-cta:hover{background:var(--yellow);color:var(--ink)}
 .mkt-two{display:grid;grid-template-columns:1fr 1fr;gap:16px}
 .mkt-two h3{font:700 18px/1.2 var(--sans);margin-bottom:8px}
 .mkt-list{list-style:none;margin:0;padding:0}
@@ -607,6 +605,28 @@ p{margin:0}
 .cat-chips a:hover{border-color:var(--ink)}
 .cat-chips .ico{width:34px;height:17px;color:var(--ink)}
 .cat-chips small{font-size:12px;color:var(--blue);font-weight:700}
+
+
+/* ---------- Hızlı puan ---------- */
+.qs-box{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px}
+.qs-box.is-busy{opacity:.6;pointer-events:none}
+.qs-label{font-weight:700;font-size:14px}
+.qs{display:inline-flex}
+.qs button{width:36px;height:36px;padding:0;border:0;cursor:pointer;background:var(--star-off);
+  -webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 1.8l3.1 6.6 7.2.9-5.3 5 1.4 7.1L12 17.9l-6.4 3.5 1.4-7.1-5.3-5 7.2-.9z'/%3E%3C/svg%3E") center/30px 30px no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 1.8l3.1 6.6 7.2.9-5.3 5 1.4 7.1L12 17.9l-6.4 3.5 1.4-7.1-5.3-5 7.2-.9z'/%3E%3C/svg%3E") center/30px 30px no-repeat}
+.qs button.on{background:var(--star)}
+@media (hover:hover){.qs:hover button{background:#ffc94d}.qs button:hover~button{background:var(--star-off)}}
+.qs button:focus-visible{outline:3px solid var(--yellow);outline-offset:-2px}
+.qs-note{font-size:13px;color:var(--muted)}
+.qs-note:empty{display:none}
+.qs-detail{font-size:14px;font-weight:600}
+.qs-done{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--green);font-weight:600}
+.model-head .qs-box,.model-head .qs-done{margin-top:12px}
+.pop-cta{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px 8px 16px;border-top:1px solid var(--line-2);background:var(--yellow-50)}
+.pop-cta .qs-label{width:100%}
+.pop-cta .qs-note{display:none}
+.pop-detail{font-size:13px;font-weight:600;align-self:flex-end;margin-bottom:8px}
+.qr-hint{font-size:14px;color:var(--muted);margin-top:10px}
 
 @media (max-width:1020px){.movers{grid-template-columns:1fr}}
 @media (max-width:640px){

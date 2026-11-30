@@ -68,7 +68,7 @@ export function Layout(props: { title: string; description?: string; path: strin
         <meta name="theme-color" content="#1d4fb5" />
         <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
         <link rel="preload" href="/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin="" />
-        <link rel="stylesheet" href="/app.css?v=6" />
+        <link rel="stylesheet" href="/app.css?v=7" />
       </head>
       <body>
         <a class="skip" href="#icerik">İçeriğe geç</a>
@@ -112,7 +112,7 @@ export function Layout(props: { title: string; description?: string; path: strin
           </div>
           <div class="wrap foot-bottom">© {new Date().getFullYear()} {SITE}</div>
         </footer>
-        <script src="/app.js?v=5" defer></script>
+        <script src="/app.js?v=6" defer></script>
       </body>
     </html>
   );

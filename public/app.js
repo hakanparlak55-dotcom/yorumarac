@@ -48,6 +48,32 @@
       return;
     }
 
+    var qbtn = e.target.closest("[data-quick-value]");
+    if (qbtn) {
+      var box = qbtn.closest("[data-quick]");
+      var val = Number(qbtn.getAttribute("data-quick-value"));
+      var target = box.getAttribute("data-quick");
+      box.classList.add("is-busy");
+      post("/api/puan", { target: target, value: val }).then(function (res) {
+        box.querySelectorAll("[data-quick-value]").forEach(function (b) {
+          var n = Number(b.getAttribute("data-quick-value"));
+          b.classList.toggle("on", n <= res.mine);
+          b.setAttribute("aria-pressed", n === res.mine ? "true" : "false");
+        });
+        box.querySelector(".qs-note").textContent = "Puanın: " + res.mine;
+        var avg = document.querySelector('[data-avg-for="' + target + '"]');
+        if (avg && res.n) {
+          avg.classList.remove("none");
+          avg.innerHTML = "<b>" + res.avg.toLocaleString("tr-TR", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + "</b>" +
+            '<span class="stars stars-s" style="--v:' + res.avg.toFixed(2) + '"></span><small>' + res.n + " puan</small>";
+        }
+        if (box.getAttribute("data-reload")) { location.href = location.pathname + "?ok=hizli#genel"; return; }
+        toast("Puanın kaydedildi: " + res.mine + " yıldız");
+      }).catch(function (err) { toast(err.message || "Puan kaydedilemedi"); })
+        .finally(function () { box.classList.remove("is-busy"); });
+      return;
+    }
+
     var rep = e.target.closest("[data-report]");
     if (rep) {
       var reason = window.prompt("Bu içeriği neden bildiriyorsun? (Hakaret, reklam, sahte deneyim…)");

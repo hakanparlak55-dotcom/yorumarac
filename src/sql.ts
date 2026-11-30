@@ -37,6 +37,8 @@ const SCHEMA = [
   // overall: genel puan (1-5). voter: aynı cihazın aynı modele ikinci kez puan vermesini engeller.
   `ALTER TABLE ya_reviews ADD COLUMN IF NOT EXISTS overall INTEGER`,
   `ALTER TABLE ya_reviews ADD COLUMN IF NOT EXISTS voter TEXT NOT NULL DEFAULT ''`,
+  // kind: 'full' (formdan, konu yıldızlarıyla) ya da 'quick' (tek dokunuşla sadece genel puan).
+  `ALTER TABLE ya_reviews ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'full'`,
   `CREATE INDEX IF NOT EXISTS ya_reviews_voter ON ya_reviews (voter, category, brand_slug, model_slug)`,
   // Konu bazında yıldızlar: bir değerlendirmenin her konusu bir satır.
   `CREATE TABLE IF NOT EXISTS ya_scores (

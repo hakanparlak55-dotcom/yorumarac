@@ -37,15 +37,15 @@ export const now = () => Math.floor(Date.now() / 1000);
 
 export async function recentReviews(db: Db, limit = 12, category?: string) {
   const sql = category
-    ? "SELECT * FROM ya_reviews WHERE status='live' AND category=? ORDER BY created_at DESC LIMIT ?"
-    : "SELECT * FROM ya_reviews WHERE status='live' ORDER BY created_at DESC LIMIT ?";
+    ? "SELECT * FROM ya_reviews WHERE status='live' AND kind='full' AND category=? ORDER BY created_at DESC LIMIT ?"
+    : "SELECT * FROM ya_reviews WHERE status='live' AND kind='full' ORDER BY created_at DESC LIMIT ?";
   const stmt = category ? db.prepare(sql).bind(category, limit) : db.prepare(sql).bind(limit);
   return (await stmt.all<Review>()).results;
 }
 
 export async function modelReviews(db: Db, cat: string, b: string, m: string, sort: "yeni" | "faydali") {
   const order = sort === "faydali" ? "helpful DESC, created_at DESC" : "created_at DESC";
-  return (await db.prepare(`SELECT * FROM ya_reviews WHERE status='live' AND category=? AND brand_slug=? AND model_slug=? ORDER BY ${order} LIMIT 100`).bind(cat, b, m).all<Review>()).results;
+  return (await db.prepare(`SELECT * FROM ya_reviews WHERE status='live' AND kind='full' AND category=? AND brand_slug=? AND model_slug=? ORDER BY ${order} LIMIT 100`).bind(cat, b, m).all<Review>()).results;
 }
 
 export async function modelIssues(db: Db, cat: string, b: string, m: string) {
@@ -282,4 +282,23 @@ export async function ratingsFor(db: Db, keys: [string, string, string][]) {
     .bind(...keys.flat()).all<{ k: string; avg: number; n: number }>()).results;
   for (const r of rows) out[r.k] = { avg: r.avg, n: r.n };
   return out;
+}
+
+export type MyRating = { kind: "full" | "quick"; overall: number; id: number };
+
+/** Bu cihazın modellere verdiği puanlar: "kategori/marka/model" → puan. */
+export async function myRatings(db: Db, voter: string, keys: [string, string, string][]) {
+  const out: Record<string, MyRating> = {};
+  if (!keys.length) return out;
+  const cond = keys.map(() => "(category=? AND brand_slug=? AND model_slug=?)").join(" OR ");
+  const rows = (await db.prepare(`SELECT id, kind, overall, category || '/' || brand_slug || '/' || model_slug AS k FROM ya_reviews WHERE voter=? AND status='live' AND overall IS NOT NULL AND (${cond})`)
+    .bind(voter, ...keys.flat()).all<{ id: number; kind: "full" | "quick"; overall: number; k: string }>()).results;
+  for (const r of rows) if (!out[r.k] || r.kind === "full") out[r.k] = { kind: r.kind, overall: r.overall, id: r.id };
+  return out;
+}
+
+/** Bir modelin güncel genel ortalaması. */
+export async function modelOverall(db: Db, cat: string, b: string, m: string) {
+  const r = await db.prepare("SELECT AVG(overall)::float8 AS avg, COUNT(overall)::int AS n FROM ya_reviews WHERE status='live' AND category=? AND brand_slug=? AND model_slug=?").bind(cat, b, m).first<{ avg: number | null; n: number }>();
+  return { avg: r?.avg ?? null, n: Number(r?.n ?? 0) } as Rating;
 }

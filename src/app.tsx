@@ -3,7 +3,7 @@ import { getCookie, setCookie } from "hono/cookie";
 import type { Child } from "hono/jsx";
 import {
   againBoard, brandRatings, brandStats, categoryCounts, modelCounts, modelIssues, modelKey, modelReviews,
-  modelStats, myVotes, now, pollStats, ranking, ratingsFor, ratingTrend, recentReviews, topIssues, withScores,
+  modelOverall, modelStats, myRatings, myVotes, now, pollStats, ranking, ratingsFor, ratingTrend, recentReviews, topIssues, withScores,
 } from "./db.js";
 import { MIN_TOPICS, topicsFor } from "./data/topics.js";
 import { PollWidget } from "./views/components.js";
@@ -39,6 +39,7 @@ app.use("*", async (c, next) => {
 
 const flashes: Record<string, string> = {
   yorum: "Puanın kaydedildi. Teşekkürler!",
+  hizli: "Hızlı puanın kaydedildi. Konu konu puan vermek istersen “Ayrıntılı puan ver”e bas.",
   zaten: "Bu araca bu cihazdan zaten puan vermişsin. Bir araca bir kez puan verilebilir.",
   sorun: "Sorun bildirildi. Aynı sorunu yaşayanlar artık “Ben de yaşadım” diyebilir.",
 };
@@ -105,16 +106,16 @@ async function boardWithNames(db: Db) {
 
 app.get("/", async (c) => {
   const db = getDb();
-  const [latest, issues, board, counts, top, trend, popularRatings] = await Promise.all([
-    recentReviews(db, 6).then((r) => withScores(db, r)), topIssues(db, 5), boardWithNames(db), categoryCounts(db),
-    ranking(db, "otomobil", "genel", "model", 8), ratingTrend(db), ratingsFor(db, popularKeys),
-  ]);
   const voter = c.get("voter");
+  const [latest, issues, board, counts, top, trend, popularRatings, myPopular] = await Promise.all([
+    recentReviews(db, 6).then((r) => withScores(db, r)), topIssues(db, 5), boardWithNames(db), categoryCounts(db),
+    ranking(db, "otomobil", "genel", "model", 8), ratingTrend(db), ratingsFor(db, popularKeys), myRatings(db, voter, popularKeys),
+  ]);
   const [helpfulMine, metooMine] = await Promise.all([
     myVotes(db, voter, "helpful", latest.map((r) => String(r.id))),
     myVotes(db, voter, "metoo", issues.map((i) => String(i.id))),
   ]);
-  return page(c, SITE, "/", <Home latest={latest} issues={issues} board={board} counts={counts} helpfulMine={helpfulMine} metooMine={metooMine} top={top} trend={trend} popularRatings={popularRatings} carBrands={Object.keys(categories[0].brands).sort((a, b) => a.localeCompare(b, "tr"))} />);
+  return page(c, SITE, "/", <Home latest={latest} issues={issues} board={board} counts={counts} helpfulMine={helpfulMine} metooMine={metooMine} top={top} trend={trend} popularRatings={popularRatings} myPopular={myPopular} carBrands={Object.keys(categories[0].brands).sort((a, b) => a.localeCompare(b, "tr"))} />);
 });
 
 app.get("/kategoriler", async (c) => page(c, "Araç kategorileri", "/kategoriler", <CategoriesPage counts={await categoryCounts(getDb())} />));
@@ -226,7 +227,7 @@ app.post("/yorum", async (c) => {
   if (linkCount(body + title) > 0) return fail("Yorumlara bağlantı eklenemez.");
   const bSlug = slugify(brand), mSlug = slugify(model) || "model";
   const voter = c.get("voter");
-  const dupe = await getDb().prepare("SELECT id FROM ya_reviews WHERE voter=? AND category=? AND brand_slug=? AND model_slug=? AND status='live' LIMIT 1").bind(voter, cat.slug, bSlug, mSlug).first<{ id: number }>();
+  const dupe = await getDb().prepare("SELECT id FROM ya_reviews WHERE voter=? AND category=? AND brand_slug=? AND model_slug=? AND status='live' AND kind='full' LIMIT 1").bind(voter, cat.slug, bSlug, mSlug).first<{ id: number }>();
   if (dupe) return c.redirect(`/${cat.slug}/${bSlug}/${mSlug}?ok=zaten#yorum-${dupe.id}`, 303);
   const ip = await ipHash(c);
   const recent = await getDb().prepare("SELECT COUNT(*)::int AS n FROM ya_reviews WHERE ip_hash=? AND created_at>?").bind(ip, now() - 3600).first<{ n: number }>();
@@ -239,6 +240,8 @@ app.post("/yorum", async (c) => {
     "INSERT INTO ya_reviews (category,brand,brand_slug,model,model_slug,year,km,nickname,city,title,body,pros,cons,usage_value,s_comfort,s_economy,s_reliability,s_cost,buy_again,ip_hash,created_at,overall,voter) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,0,0,0,?,?,?,?,?) RETURNING id",
   ).bind(cat.slug, brand, bSlug, model, mSlug, year, km, nick, "", title, body, "", "", usage, Number(f.tekrar), ip, now(), overall, voter).run();
   const id = res.meta.last_row_id;
+  // Ayrıntılı puan, aynı cihazın daha önce verdiği hızlı puanın yerine geçer.
+  await getDb().prepare("DELETE FROM ya_reviews WHERE voter=? AND category=? AND brand_slug=? AND model_slug=? AND kind='quick'").bind(voter, cat.slug, bSlug, mSlug).run();
   await getDb().batch(topicStars.map((t) => getDb().prepare("INSERT INTO ya_scores (review_id,category,brand_slug,model_slug,topic,stars) VALUES (?,?,?,?,?,?) ON CONFLICT DO NOTHING").bind(id, cat.slug, bSlug, mSlug, t.key, t.stars)));
   // Deneyim yazan aracın sahibidir; "tekrar alırım" cevabı da ankete sayılır.
   const key = modelKey(cat.slug, bSlug, mSlug);
@@ -318,6 +321,30 @@ app.post("/api/oy", async (c) => {
   return c.json({ error: "Geçersiz işlem" }, 400);
 });
 
+// Hızlı puan: tek dokunuşla sadece genel puan (1-5). Bir cihaz bir modele bir puan; tekrar basınca puanı değişir.
+app.post("/api/puan", async (c) => {
+  if (!jsonOnly(c)) return c.json({ error: "Geçersiz istek" }, 415);
+  const body = (await c.req.json().catch(() => ({}))) as { target?: string; value?: number };
+  const value = intOrNull(body.value, 1, 5);
+  const [cat, b, m] = String(body.target ?? "").split("/");
+  const res = value && cat && b && m ? await resolveModel(getDb(), cat, b, m) : null;
+  if (!value || !res) return c.json({ error: "Geçersiz puan" }, 400);
+  const db = getDb(), voter = c.get("voter"), ip = await ipHash(c);
+  const mine = await db.prepare("SELECT id, kind FROM ya_reviews WHERE voter=? AND category=? AND brand_slug=? AND model_slug=? AND status='live' ORDER BY kind LIMIT 1").bind(voter, cat, b, m).first<{ id: number; kind: string }>();
+  if (mine?.kind === "full") return c.json({ error: "Bu araca zaten ayrıntılı puan verdin." }, 409);
+  if (mine) {
+    await db.prepare("UPDATE ya_reviews SET overall=? WHERE id=?").bind(value, mine.id).run();
+  } else {
+    const recent = await db.prepare("SELECT COUNT(*)::int AS n FROM ya_reviews WHERE ip_hash=? AND kind='quick' AND created_at>?").bind(ip, now() - 3600).first<{ n: number }>();
+    if ((recent?.n ?? 0) >= 30) return c.json({ error: "Kısa sürede çok fazla puan verildi. Biraz sonra tekrar dene." }, 429);
+    await db.prepare(
+      "INSERT INTO ya_reviews (category,brand,brand_slug,model,model_slug,nickname,title,body,s_comfort,s_economy,s_reliability,s_cost,ip_hash,created_at,overall,voter,kind) VALUES (?,?,?,?,?,'Hızlı puan','','',0,0,0,0,?,?,?,?,'quick')",
+    ).bind(cat, res.brand, b, res.model, m, ip, now(), value, voter).run();
+  }
+  const o = await modelOverall(db, cat, b, m);
+  return c.json({ mine: value, avg: o.avg, n: o.n });
+});
+
 app.post("/api/bildir", async (c) => {
   if (!jsonOnly(c)) return c.json({ error: "Geçersiz istek" }, 415);
   const mine = await getDb().prepare("SELECT COUNT(*)::int AS n FROM ya_reports WHERE voter=? AND created_at>?").bind(c.get("voter"), now() - 3600).first<{ n: number }>();
@@ -389,18 +416,19 @@ app.get("/:cat/:brand/:model", async (c) => {
   const db = getDb();
   const [stats, reviews, issues] = await Promise.all([modelStats(db, cs, bs, ms), modelReviews(db, cs, bs, ms, sort).then((r) => withScores(db, r)), modelIssues(db, cs, bs, ms)]);
   const voter = c.get("voter");
-  const [owner, again, helpfulMine, metooMine] = await Promise.all([
+  const [owner, again, helpfulMine, metooMine, mineR] = await Promise.all([
     myVotes(db, voter, "owner", [modelKey(cs, bs, ms)]),
     myVotes(db, voter, "again", [modelKey(cs, bs, ms)]),
     myVotes(db, voter, "helpful", reviews.map((r) => String(r.id))),
     myVotes(db, voter, "metoo", issues.map((i) => String(i.id))),
+    myRatings(db, voter, [[cs, bs, ms]]),
   ]);
   const name = `${res.brand} ${res.model}`;
   const total = stats.againYes + stats.againNo;
   const stars = stats.reviews && stats.overall != null ? `${stats.overall.toLocaleString("tr-TR", { maximumFractionDigits: 1 })} yıldız (${stats.reviews} puan)` : "henüz puan yok";
   const desc = `${name} sahiplerinden puanlar: ${stars}. Motor, şanzıman, kaporta ve diğer konularda ayrı ayrı yıldızlar, ${issues.length} kronik sorun bildirimi${total ? `, oy verenlerin %${Math.round((stats.againYes / total) * 100)}'i alırım diyor` : ""}.`;
   return page(c, `${name} puanları, yorumları ve kronik sorunları`, `/${cs}/${bs}/${ms}`, (
-    <ModelPage cat={res.cat} brand={res.brand} model={res.model} b={bs} m={ms} stats={stats} reviews={reviews} issues={issues} sort={sort} ownerMine={owner[modelKey(cs, bs, ms)]} againMine={again[modelKey(cs, bs, ms)]} helpfulMine={helpfulMine} metooMine={metooMine} pkgs={modelRows(cs, bs, ms)} history={historyFor(`${cs}/${bs}/${ms}`)} formTime={await formStamp()} />
+    <ModelPage cat={res.cat} brand={res.brand} model={res.model} b={bs} m={ms} stats={stats} reviews={reviews} issues={issues} sort={sort} ownerMine={owner[modelKey(cs, bs, ms)]} againMine={again[modelKey(cs, bs, ms)]} helpfulMine={helpfulMine} metooMine={metooMine} pkgs={modelRows(cs, bs, ms)} history={historyFor(`${cs}/${bs}/${ms}`)} formTime={await formStamp()} mine={mineR[`${cs}/${bs}/${ms}`]} />
   ), { description: desc });
 });
 

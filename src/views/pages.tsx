@@ -1,7 +1,7 @@
-import type { Issue, ModelStats, RankRow, Rating, RatingTrend, Review, TopicScore } from "../db.js";
+import type { Issue, ModelStats, MyRating, RankRow, Rating, RatingTrend, Review, TopicScore } from "../db.js";
 import { MIN_TOPICS, topicsFor } from "../data/topics.js";
 import { categories, type Category, modelsFor, slugify } from "../data/categories.js";
-import { IssueRow, modelHref, PollWidget, RatingLine, ReviewCard, Scorecard, StarInput, Stars } from "./components.js";
+import { IssueRow, modelHref, PollWidget, QuickStars, RatingLine, ReviewCard, Scorecard, StarInput, Stars } from "./components.js";
 import { Breadcrumb, Change, fmt1, Icon, Plate, tl } from "./layout.js";
 import { modelRows as modelRowsFor, movers, rows as marketRows, type Row } from "../data/market/index.js";
 import type { ModelHistory } from "../data/market/types.js";
@@ -15,14 +15,15 @@ export const popular: [string, string, string][] = [
 export function Home(p: {
   latest: Review[]; issues: Issue[]; board: { target: string; name: string; yes: number; total: number }[];
   counts: Record<string, number>; helpfulMine: Record<string, number>; metooMine: Record<string, number>;
-  top: RankRow[]; trend: RatingTrend; popularRatings: Record<string, Rating>; carBrands: string[];
+  top: RankRow[]; trend: RatingTrend; popularRatings: Record<string, Rating>; carBrands: string[]; myPopular: Record<string, MyRating>;
 }) {
   const t = p.trend;
   const cards = popular.map(([c, b, m]) => {
     const bs = slugify(b), ms = slugify(m);
     const pk = modelRowsFor(c, bs, ms);
     const cheapest = pk.length ? pk.reduce((a, r) => (r.price < a.price ? r : a)) : null;
-    return { href: modelHref(c, bs, ms), rate: `/yorum-yaz?kategori=${c}&marka=${encodeURIComponent(b)}&model=${encodeURIComponent(m)}`, name: `${b} ${m}`, r: p.popularRatings[`${c}/${bs}/${ms}`], cheapest };
+    const key = `${c}/${bs}/${ms}`;
+    return { key, href: modelHref(c, bs, ms), rate: `/yorum-yaz?kategori=${c}&marka=${encodeURIComponent(b)}&model=${encodeURIComponent(m)}`, name: `${b} ${m}`, r: p.popularRatings[key], mine: p.myPopular[key], cheapest };
   });
   const carTopics = topicsFor("otomobil");
   const topicRows = carTopics.map((tp) => ({ tp, s: t.topics.find((x) => x.topic === tp.key) })).filter((r) => r.s && r.s.n);
@@ -53,6 +54,7 @@ export function Home(p: {
               </select>
               <button class="btn btn-yellow" type="submit">Puan ver</button>
             </form>
+            <p class="qr-hint">Acelen mi var? Aşağıdaki modellere tek dokunuşla yıldız ver.</p>
           </div>
           {t.index.n ? <IndexCard index={t.index} /> : <HowItWorks />}
         </div>
@@ -69,13 +71,16 @@ export function Home(p: {
               <a class="pop-main" href={k.href}>
                 <Plate text={k.name.toUpperCase()} size="s" as="span" />
                 {k.r?.n ? (
-                  <span class="pop-rate"><b>{fmt1(k.r.avg)}</b><Stars value={k.r.avg} size="s" /><small>{k.r.n} puan</small></span>
+                  <span class="pop-rate" data-avg-for={k.key}><b>{fmt1(k.r.avg)}</b><Stars value={k.r.avg} size="s" /><small>{k.r.n} puan</small></span>
                 ) : (
-                  <span class="pop-rate none"><Stars value={0} size="s" /><small>Henüz puan yok</small></span>
+                  <span class="pop-rate none" data-avg-for={k.key}><Stars value={0} size="s" /><small>Henüz puan yok</small></span>
                 )}
                 {k.cheapest ? <span class="pop-price">Sıfır <b>{tl(k.cheapest.price)}</b>'den <Change value={k.cheapest.change} /></span> : null}
               </a>
-              <a class="pop-cta" href={k.rate}>{k.r?.n ? "Sen de puanla" : "İlk puanı ver"}</a>
+              <div class="pop-cta">
+                <QuickStars target={k.key} mine={k.mine} label={k.r?.n ? "Sen de puanla" : "İlk puanı ver"} />
+                <a class="pop-detail" href={k.rate}>Ayrıntılı</a>
+              </div>
             </li>
           ))}
         </ul>
@@ -438,7 +443,7 @@ export function BrandPage(p: {
 export function ModelPage(p: {
   cat: Category; brand: string; model: string; b: string; m: string; stats: ModelStats; reviews: Review[]; issues: Issue[];
   sort: "yeni" | "faydali"; ownerMine?: number; againMine?: number; helpfulMine: Record<string, number>; metooMine: Record<string, number>;
-  pkgs: Row[]; history: ModelHistory | null; formTime: string;
+  pkgs: Row[]; history: ModelHistory | null; formTime: string; mine?: MyRating;
 }) {
   const name = `${p.brand} ${p.model}`;
   const writeHref = `/yorum-yaz?kategori=${p.cat.slug}&marka=${encodeURIComponent(p.brand)}&model=${encodeURIComponent(p.model)}`;
@@ -453,6 +458,7 @@ export function ModelPage(p: {
         <div>
           <Plate as="h1" text={name.toUpperCase()} size="l" />
           {p.stats.reviews ? <p class="head-rating"><RatingLine avg={p.stats.overall} n={p.stats.reviews} size="m" /> <a href="#karne-h">karneyi gör</a></p> : null}
+          <QuickStars target={`${p.cat.slug}/${p.b}/${p.m}`} mine={p.mine} reload detailHref={writeHref} />
         </div>
         <div class="model-actions">
           <a class="btn btn-yellow" href={writeHref}>Puan ver</a>
