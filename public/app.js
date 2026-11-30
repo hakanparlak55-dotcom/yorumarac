@@ -83,6 +83,24 @@
     });
   });
 
+  // Ana sayfa: hızlı puan ver (marka → model)
+  var qr = document.getElementById("quick-rate");
+  if (qr) {
+    var qb = document.getElementById("qr-brand"), qm = document.getElementById("qr-model"), cat = null;
+    function fillQm() {
+      var list = (cat && cat.brands[qb.value]) || [];
+      qm.innerHTML = "";
+      var first = document.createElement("option"); first.value = ""; first.textContent = list.length ? "Model" : "Model (sonra yaz)";
+      qm.appendChild(first);
+      list.forEach(function (m) { var o = document.createElement("option"); o.value = m; o.textContent = m; qm.appendChild(o); });
+      qm.disabled = !qb.value;
+    }
+    qb.addEventListener("change", function () {
+      if (cat) return fillQm();
+      fetch("/api/katalog/otomobil").then(function (r) { return r.json(); }).then(function (j) { cat = j; fillQm(); });
+    });
+  }
+
   // Puan sıralaması: seçim değişince sayfayı yenile
   document.querySelectorAll("[data-autosubmit]").forEach(function (el) {
     el.addEventListener("change", function () {

@@ -3,7 +3,7 @@ import { getCookie, setCookie } from "hono/cookie";
 import type { Child } from "hono/jsx";
 import {
   againBoard, brandRatings, brandStats, categoryCounts, modelCounts, modelIssues, modelKey, modelReviews,
-  modelStats, myVotes, now, pollStats, ranking, ratingTrend, recentReviews, topIssues, withScores,
+  modelStats, myVotes, now, pollStats, ranking, ratingsFor, ratingTrend, recentReviews, topIssues, withScores,
 } from "./db.js";
 import { MIN_TOPICS, topicsFor } from "./data/topics.js";
 import { PollWidget } from "./views/components.js";
@@ -14,8 +14,10 @@ import { historyFor } from "./data/market/history.js";
 import { brandBySlug, categories, categoryBySlug, modelsFor, slugify } from "./data/categories.js";
 import { Layout, ORIGIN, SITE } from "./views/layout.js";
 import {
-  BrandPage, CategoriesPage, CategoryPage, Home, ListPage, ModelPage, RankingPage, SearchPage, TextPage, WritePage,
+  BrandPage, CategoriesPage, CategoryPage, Home, ListPage, ModelPage, popular, RankingPage, SearchPage, TextPage, WritePage,
 } from "./views/pages.js";
+
+const popularKeys = popular.map(([c, b, m]) => [c, slugify(b), slugify(m)] as [string, string, string]);
 import { MarketPage } from "./views/market.js";
 
 type C = Context<{ Variables: { voter: string } }>;
@@ -103,16 +105,16 @@ async function boardWithNames(db: Db) {
 
 app.get("/", async (c) => {
   const db = getDb();
-  const [latest, issues, board, counts, top, trend] = await Promise.all([
+  const [latest, issues, board, counts, top, trend, popularRatings] = await Promise.all([
     recentReviews(db, 6).then((r) => withScores(db, r)), topIssues(db, 5), boardWithNames(db), categoryCounts(db),
-    ranking(db, "otomobil", "genel", "model", 8), ratingTrend(db),
+    ranking(db, "otomobil", "genel", "model", 8), ratingTrend(db), ratingsFor(db, popularKeys),
   ]);
   const voter = c.get("voter");
   const [helpfulMine, metooMine] = await Promise.all([
     myVotes(db, voter, "helpful", latest.map((r) => String(r.id))),
     myVotes(db, voter, "metoo", issues.map((i) => String(i.id))),
   ]);
-  return page(c, SITE, "/", <Home latest={latest} issues={issues} board={board} counts={counts} helpfulMine={helpfulMine} metooMine={metooMine} top={top} trend={trend} />);
+  return page(c, SITE, "/", <Home latest={latest} issues={issues} board={board} counts={counts} helpfulMine={helpfulMine} metooMine={metooMine} top={top} trend={trend} popularRatings={popularRatings} carBrands={Object.keys(categories[0].brands).sort((a, b) => a.localeCompare(b, "tr"))} />);
 });
 
 app.get("/kategoriler", async (c) => page(c, "Araç kategorileri", "/kategoriler", <CategoriesPage counts={await categoryCounts(getDb())} />));

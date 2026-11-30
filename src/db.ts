@@ -272,3 +272,14 @@ export async function ratingTrend(db: Db) {
   };
 }
 export type RatingTrend = Awaited<ReturnType<typeof ratingTrend>>;
+
+/** Belirli modellerin genel puanı: "kategori/marka/model" → { avg, n }. */
+export async function ratingsFor(db: Db, keys: [string, string, string][]) {
+  const out: Record<string, Rating> = {};
+  if (!keys.length) return out;
+  const cond = keys.map(() => "(category=? AND brand_slug=? AND model_slug=?)").join(" OR ");
+  const rows = (await db.prepare(`SELECT category || '/' || brand_slug || '/' || model_slug AS k, AVG(overall)::float8 AS avg, COUNT(overall)::int AS n FROM ya_reviews WHERE status='live' AND overall IS NOT NULL AND (${cond}) GROUP BY 1`)
+    .bind(...keys.flat()).all<{ k: string; avg: number; n: number }>()).results;
+  for (const r of rows) out[r.k] = { avg: r.avg, n: r.n };
+  return out;
+}

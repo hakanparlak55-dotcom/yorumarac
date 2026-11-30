@@ -3,21 +3,27 @@ import { MIN_TOPICS, topicsFor } from "../data/topics.js";
 import { categories, type Category, modelsFor, slugify } from "../data/categories.js";
 import { IssueRow, modelHref, PollWidget, RatingLine, ReviewCard, Scorecard, StarInput, Stars } from "./components.js";
 import { Breadcrumb, Change, fmt1, Icon, Plate, tl } from "./layout.js";
-import { movers, rows as marketRows, type Row } from "../data/market/index.js";
+import { modelRows as modelRowsFor, movers, rows as marketRows, type Row } from "../data/market/index.js";
 import type { ModelHistory } from "../data/market/types.js";
 
-const popular: [string, string, string][] = [
+export const popular: [string, string, string][] = [
   ["otomobil", "Fiat", "Egea"], ["otomobil", "Renault", "Clio"], ["otomobil", "Toyota", "Corolla"],
   ["otomobil", "TOGG", "T10X"], ["otomobil", "Volkswagen", "Passat"], ["otomobil", "Hyundai", "i20"],
-  ["otomobil", "Dacia", "Duster"], ["otomobil", "Peugeot", "2008"],
+  ["otomobil", "Dacia", "Sandero"], ["otomobil", "Peugeot", "2008"],
 ];
 
 export function Home(p: {
   latest: Review[]; issues: Issue[]; board: { target: string; name: string; yes: number; total: number }[];
   counts: Record<string, number>; helpfulMine: Record<string, number>; metooMine: Record<string, number>;
-  top: RankRow[]; trend: RatingTrend;
+  top: RankRow[]; trend: RatingTrend; popularRatings: Record<string, Rating>; carBrands: string[];
 }) {
   const t = p.trend;
+  const cards = popular.map(([c, b, m]) => {
+    const bs = slugify(b), ms = slugify(m);
+    const pk = modelRowsFor(c, bs, ms);
+    const cheapest = pk.length ? pk.reduce((a, r) => (r.price < a.price ? r : a)) : null;
+    return { href: modelHref(c, bs, ms), rate: `/yorum-yaz?kategori=${c}&marka=${encodeURIComponent(b)}&model=${encodeURIComponent(m)}`, name: `${b} ${m}`, r: p.popularRatings[`${c}/${bs}/${ms}`], cheapest };
+  });
   const carTopics = topicsFor("otomobil");
   const topicRows = carTopics.map((tp) => ({ tp, s: t.topics.find((x) => x.topic === tp.key) })).filter((r) => r.s && r.s.n);
   return (
@@ -26,18 +32,53 @@ export function Home(p: {
         <div class="wrap hero-grid">
           <div class="hero-copy">
             <h1>Araç puanlama yap</h1>
+            <p class="hero-sub">Sahipleri aracına konu konu yıldız veriyor: motor, şanzıman, kaporta, yakıt…</p>
             <form class="plate-search" action="/ara" method="get" role="search">
               <label class="sr" for="big-q">Marka veya model</label>
               <span class="plate-tr" aria-hidden="true">TR</span>
               <input id="big-q" name="q" type="search" placeholder="Marka veya model" autocomplete="off" />
               <button class="btn btn-blue" type="submit">Ara</button>
             </form>
-            <ul class="chips" aria-label="Çok aranan modeller">
-              {popular.map(([c, b, m]) => <li><a href={modelHref(c, slugify(b), slugify(m))}>{b} {m}</a></li>)}
-            </ul>
+            <form class="quick-rate" action="/yorum-yaz" method="get" id="quick-rate">
+              <input type="hidden" name="kategori" value="otomobil" />
+              <span class="qr-label">Aracın hangisi?</span>
+              <label class="sr" for="qr-brand">Marka</label>
+              <select name="marka" id="qr-brand" required>
+                <option value="">Marka</option>
+                {p.carBrands.map((b) => <option>{b}</option>)}
+              </select>
+              <label class="sr" for="qr-model">Model</label>
+              <select name="model" id="qr-model" disabled>
+                <option value="">Model</option>
+              </select>
+              <button class="btn btn-yellow" type="submit">Puan ver</button>
+            </form>
           </div>
-          <IndexCard index={t.index} />
+          {t.index.n ? <IndexCard index={t.index} /> : <HowItWorks />}
         </div>
+      </section>
+
+      <section class="wrap section" aria-labelledby="pop-h">
+        <div class="sec-head">
+          <h2 id="pop-h">Öne çıkan modeller</h2>
+          <a href="/sifir-arac-fiyatlari">Tüm modeller</a>
+        </div>
+        <ul class="pop-grid">
+          {cards.map((k) => (
+            <li>
+              <a class="pop-main" href={k.href}>
+                <Plate text={k.name.toUpperCase()} size="s" as="span" />
+                {k.r?.n ? (
+                  <span class="pop-rate"><b>{fmt1(k.r.avg)}</b><Stars value={k.r.avg} size="s" /><small>{k.r.n} puan</small></span>
+                ) : (
+                  <span class="pop-rate none"><Stars value={0} size="s" /><small>Henüz puan yok</small></span>
+                )}
+                {k.cheapest ? <span class="pop-price">Sıfır <b>{tl(k.cheapest.price)}</b>'den <Change value={k.cheapest.change} /></span> : null}
+              </a>
+              <a class="pop-cta" href={k.rate}>{k.r?.n ? "Sen de puanla" : "İlk puanı ver"}</a>
+            </li>
+          ))}
+        </ul>
       </section>
 
       {t.hot.length ? (
@@ -105,11 +146,18 @@ export function Home(p: {
         </section>
       ) : null}
 
+      <MarketSection />
+
       <section class="wrap section" aria-labelledby="cats-h">
         <div class="sec-head">
-          <h2 id="cats-h">Kategoriler</h2>
+          <h2 id="cats-h">Diğer araçlar</h2>
+          <a href="/kategoriler">Tümü</a>
         </div>
-        <CategoryGrid counts={p.counts} />
+        <ul class="cat-chips">
+          {categories.map((c) => (
+            <li><a href={`/${c.slug}`}><Icon name={c.icon} /><span>{c.name}</span>{p.counts[c.slug] ? <small>{p.counts[c.slug]}</small> : null}</a></li>
+          ))}
+        </ul>
       </section>
 
       <section class="wrap section two-col">
@@ -121,7 +169,7 @@ export function Home(p: {
           {p.latest.length ? (
             <div class="review-list">{p.latest.map((r) => <ReviewCard r={r} showVehicle voted={p.helpfulMine[String(r.id)] != null} />)}</div>
           ) : (
-            <Empty title="İlk puanı sen ver" text="Aracının motoruna, şanzımanına, kaportasına ayrı ayrı yıldız ver." href="/yorum-yaz" cta="Puan ver" />
+            <Empty title="Son puanlar burada görünecek" text="Yukarıdan aracını seç, motoruna, şanzımanına, kaportasına ayrı ayrı yıldız ver. Bir dakika sürer, üyelik gerekmez." href="/yorum-yaz" cta="Puan ver" />
           )}
         </div>
         <aside class="side">
@@ -152,10 +200,57 @@ export function Home(p: {
               <a class="side-more" href="/kronik-sorunlar">Tüm sorunlar</a>
             </section>
           ) : null}
-          <MarketBox />
+          {!p.board.length && !p.issues.length ? (
+            <section class="side-box">
+              <h2>Kronik sorunlar</h2>
+              <p class="empty-mini">Aracında tekrar eden bir arıza mı var? Model sayfasındaki “Sorun bildir” ile yaz; aynı sorunu yaşayanlar “Ben de yaşadım” diyebilsin.</p>
+              <a class="side-more" href="/kronik-sorunlar">Kronik sorunlar</a>
+            </section>
+          ) : null}
         </aside>
       </section>
     </>
+  );
+}
+
+function HowItWorks() {
+  const steps: [string, string][] = [
+    ["Aracını seç", "Marka ve modeli seç ya da yukarıdan ara."],
+    ["Konulara yıldız ver", "Motor, şanzıman, kaporta, yakıt… bildiğin konulara 1-5 yıldız."],
+    ["Karne oluşsun", "Puanlar toplanır; her modelin güçlü ve zayıf yanı görünür."],
+  ];
+  return (
+    <aside class="how-card" aria-labelledby="how-h">
+      <h2 id="how-h">Nasıl çalışır?</h2>
+      <ol class="how-steps">
+        {steps.map(([t, d], i) => <li><span class="how-no">{i + 1}</span><div><b>{t}</b><p>{d}</p></div></li>)}
+      </ol>
+      <p class="how-foot">Üyelik yok · 1 dakika</p>
+    </aside>
+  );
+}
+
+/** Bu ayın sıfır fiyat hareketleri: resmi listelerden derlenen gerçek veri. */
+function MarketSection() {
+  const m = movers();
+  const up = m.up.slice(0, 4), down = m.down.slice(0, 4);
+  if (!up.length && !down.length) return null;
+  const list = (rows: Row[]) => (
+    <ul class="mkt-list">
+      {rows.map((r) => <li><a href={r.modelHref}><span>{r.brand} {r.model}</span><b>{tl(r.price)}</b><Change value={r.change} /></a></li>)}
+    </ul>
+  );
+  return (
+    <section class="wrap section" aria-labelledby="mkt-h">
+      <div class="sec-head">
+        <h2 id="mkt-h">Sıfır fiyatlarda bu ay</h2>
+        <a href="/sifir-arac-fiyatlari">Tüm fiyatlar</a>
+      </div>
+      <div class="mkt-two">
+        {up.length ? <div class="side-box"><h3>Zamlananlar</h3>{list(up)}</div> : null}
+        {down.length ? <div class="side-box"><h3>İndirime girenler</h3>{list(down)}</div> : null}
+      </div>
+    </section>
   );
 }
 
@@ -252,22 +347,6 @@ export function CategoryGrid(p: { counts: Record<string, number> }) {
         </li>
       ))}
     </ul>
-  );
-}
-
-function MarketBox() {
-  const m = movers();
-  const list = [...m.up.slice(0, 2), ...m.down.slice(0, 2)];
-  const items = list.length ? list : marketRows.slice(0, 4);
-  if (!items.length) return null;
-  return (
-    <section class="side-box">
-      <h2>Sıfır fiyatlarda bu ay</h2>
-      <ul class="mini-mkt">
-        {items.map((r) => <li><a href={r.modelHref}>{r.brand} {r.model}</a><span>{tl(r.price)}</span><Change value={r.change} /></li>)}
-      </ul>
-      <a class="side-more" href="/sifir-arac-fiyatlari">Tüm fiyatlar</a>
-    </section>
   );
 }
 
