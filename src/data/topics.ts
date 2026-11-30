@@ -86,3 +86,11 @@ export function topicLabel(category: string, key: string) {
 export const weighted = (avg: number, n: number, prior = 3, weight = 3) => (avg * n + prior * weight) / (n + weight);
 
 export const starWords = ["", "Çok kötü", "Kötü", "Orta", "İyi", "Çok iyi"];
+
+/** Konunun adı: önce kategorinin listesinde, yoksa tüm listelerde arar. */
+export function anyTopicLabel(category: string, key: string) {
+  const own = topicsFor(category).find((t) => t.key === key);
+  if (own) return own.label;
+  for (const set of Object.values(topicSets)) { const t = set.find((x) => x.key === key); if (t) return t.label; }
+  return key;
+}

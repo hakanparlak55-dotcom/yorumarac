@@ -1,5 +1,6 @@
 import type { Issue, ModelStats, Review, TopicScore } from "../db.js";
-import { starWords, topicsFor } from "../data/topics.js";
+import { anyTopicLabel, starWords, topicsFor } from "../data/topics.js";
+import type { EditorRating } from "../data/editor.js";
 import { modelKey } from "../db.js";
 import { categoryBySlug } from "../data/categories.js";
 import { fmt1, fmtKm, when } from "./layout.js";
@@ -245,6 +246,50 @@ export function Scorecard(props: {
           {props.rateHref ? <a class="btn btn-yellow" href={props.rateHref}>Puan ver</a> : null}
         </div>
       )}
+    </section>
+  );
+}
+
+const trDate = (d: string) => {
+  const [y, m, g] = d.split("-").map(Number);
+  return `${g} ${["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"][m - 1]} ${y}`;
+};
+
+/** Editör puanı: yapay zekânın kaynaklardan derlediği değerlendirme. Sahiplerin puanından ayrı gösterilir. */
+export function EditorCard(props: { e: EditorRating; category: string; name: string }) {
+  const e = props.e;
+  const keys = [...topicsFor(props.category).map((t) => t.key).filter((k) => e.scores[k] != null), ...Object.keys(e.scores).filter((k) => !topicsFor(props.category).some((t) => t.key === k))];
+  return (
+    <section class="editor-card" id="editor" aria-labelledby="editor-h">
+      <div class="ed-head">
+        <div>
+          <h2 id="editor-h">Editör puanı</h2>
+          <p class="ed-badge">Yapay zekâ ile hazırlandı · sahiplerin puanına karışmaz</p>
+        </div>
+        <div class="ed-big"><b>{fmt1(e.overall)}</b><Stars value={e.overall} size="m" label="Editör puanı" /></div>
+      </div>
+      <p class="ed-basis">{e.basis}</p>
+      <p class="ed-summary">{e.summary}</p>
+      <div class="ed-grid">
+        <ul class="topic-scores ed-topics">
+          {keys.map((k) => (
+            <li class={`tier-${Math.round(e.scores[k])}`}>
+              <span class="ts-label">{anyTopicLabel(props.category, k)}</span>
+              <Stars value={e.scores[k]} size="s" label={anyTopicLabel(props.category, k)} />
+              <b class="ts-val">{e.scores[k]}</b>
+            </li>
+          ))}
+        </ul>
+        <div class="pc ed-pc">
+          <div class="pc-pro"><h4>Artılar</h4><ul>{e.plus.map((x) => <li>{x}</li>)}</ul></div>
+          <div class="pc-con"><h4>Eksiler</h4><ul>{e.minus.map((x) => <li>{x}</li>)}</ul></div>
+        </div>
+      </div>
+      <details class="ed-sources">
+        <summary>Nasıl hazırlandı? Kaynaklar ({e.sources.length})</summary>
+        <p>{props.name} için internetteki test yazıları, kronik sorun derlemeleri ve kullanıcı şikâyetleri tarandı; puanlar bu kaynaklara dayanarak verildi. Kaynaklarda dayanağı bulunmayan konular puanlanmadı. Hazırlanma tarihi: {trDate(e.date)}.</p>
+        <ul>{e.sources.map((s) => <li><a href={s.url} rel="nofollow noopener" target="_blank">{s.title}</a></li>)}</ul>
+      </details>
     </section>
   );
 }

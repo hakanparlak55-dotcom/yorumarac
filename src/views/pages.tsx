@@ -1,7 +1,8 @@
 import type { Issue, ModelStats, MyRating, RankRow, Rating, RatingTrend, Review, TopicScore } from "../db.js";
 import { MIN_TOPICS, topicsFor } from "../data/topics.js";
+import { editorFor } from "../data/editor.js";
 import { categories, type Category, modelsFor, slugify } from "../data/categories.js";
-import { IssueRow, modelHref, PollWidget, QuickStars, RatingLine, ReviewCard, Scorecard, StarInput, Stars } from "./components.js";
+import { EditorCard, IssueRow, modelHref, PollWidget, QuickStars, RatingLine, ReviewCard, Scorecard, StarInput, Stars } from "./components.js";
 import { Breadcrumb, Change, fmt1, Icon, Plate, tl } from "./layout.js";
 import { modelRows as modelRowsFor, movers, rows as marketRows, type Row } from "../data/market/index.js";
 import type { ModelHistory } from "../data/market/types.js";
@@ -23,7 +24,8 @@ export function Home(p: {
     const pk = modelRowsFor(c, bs, ms);
     const cheapest = pk.length ? pk.reduce((a, r) => (r.price < a.price ? r : a)) : null;
     const key = `${c}/${bs}/${ms}`;
-    return { key, href: modelHref(c, bs, ms), rate: `/yorum-yaz?kategori=${c}&marka=${encodeURIComponent(b)}&model=${encodeURIComponent(m)}`, name: `${b} ${m}`, r: p.popularRatings[key], mine: p.myPopular[key], cheapest };
+    const ed = editorFor(bs, ms);
+    return { key, ed, href: modelHref(c, bs, ms), rate: `/yorum-yaz?kategori=${c}&marka=${encodeURIComponent(b)}&model=${encodeURIComponent(m)}`, name: `${b} ${m}`, r: p.popularRatings[key], mine: p.myPopular[key], cheapest };
   });
   const carTopics = topicsFor("otomobil");
   const topicRows = carTopics.map((tp) => ({ tp, s: t.topics.find((x) => x.topic === tp.key) })).filter((r) => r.s && r.s.n);
@@ -75,6 +77,7 @@ export function Home(p: {
                 ) : (
                   <span class="pop-rate none" data-avg-for={k.key}><Stars value={0} size="s" /><small>Henüz puan yok</small></span>
                 )}
+                {k.ed ? <span class="pop-editor" title="Yapay zekâ ile hazırlandı; sahiplerin puanına karışmaz">Editör puanı <b>{fmt1(k.ed.overall)}</b> <Stars value={k.ed.overall} size="s" /></span> : null}
                 {k.cheapest ? <span class="pop-price">Sıfır <b>{tl(k.cheapest.price)}</b>'den <Change value={k.cheapest.change} /></span> : null}
               </a>
               <div class="pop-cta">
@@ -449,6 +452,7 @@ export function ModelPage(p: {
   const writeHref = `/yorum-yaz?kategori=${p.cat.slug}&marka=${encodeURIComponent(p.brand)}&model=${encodeURIComponent(p.model)}`;
   const here = modelHref(p.cat.slug, p.b, p.m);
   const cheapest = p.pkgs.length ? p.pkgs.reduce((a, r) => (r.price < a.price ? r : a)) : null;
+  const ed = editorFor(p.b, p.m);
   const first = p.history?.generations[0];
   const current = p.history?.generations.find((g) => g.to == null);
   return (
@@ -474,6 +478,7 @@ export function ModelPage(p: {
       ) : null}
       <nav class="tabs" aria-label="Bölümler">
         <a href="#genel">Puanlar</a>
+        {ed ? <a href="#editor">Editör puanı</a> : null}
         {p.pkgs.length ? <a href="#paketler">Fiyatlar</a> : null}
         {p.history ? <a href="#kasa">Kasa geçmişi</a> : null}
         <a href="#yorumlar">Yorumlar ({p.stats.written})</a>
@@ -486,6 +491,8 @@ export function ModelPage(p: {
           rankHref={`/puan-siralamasi?kategori=${p.cat.slug}`} />
         <PollWidget cat={p.cat.slug} b={p.b} m={p.m} name={p.model} poll={p.stats} mineOwner={p.ownerMine} mineAgain={p.againMine} />
       </div>
+
+      {ed ? <EditorCard e={ed} category={p.cat.slug} name={name} /> : null}
 
       {p.pkgs.length ? (
         <section class="sec" id="paketler">
