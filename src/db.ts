@@ -197,3 +197,78 @@ export async function myVotes(db: Db, voter: string, kind: string, targets: stri
   const rows = (await db.prepare(`SELECT target, value FROM ya_votes WHERE kind=? AND voter=? AND target IN (${marks})`).bind(kind, voter, ...targets).all<{ target: string; value: number }>()).results;
   return Object.fromEntries(rows.map((r) => [r.target, r.value]));
 }
+
+// ---------- Puan trendi (ana sayfa) ----------
+
+const WEEK = 7 * 86400;
+export const TREND_WEEKS = 12;
+
+export type TrendModel = {
+  category: string; brand: string; brand_slug: string; model: string; model_slug: string;
+  avg: number; n: number; recent: number | null; rn: number; prior: number | null; pn: number;
+  /** Son 30 günün ortalaması ile öncesinin farkı; iki tarafta da en az 2 puan yoksa null. */
+  delta: number | null;
+  /** Haftalık birikimli ortalama (en eski → bugün); o haftaya kadar puan yoksa null. */
+  series: (number | null)[];
+};
+export type TopicTrend = { topic: string; avg: number; n: number; delta: number | null };
+
+/** Haftalık sayımlardan birikimli ortalama serisi: her hafta sonundaki genel ortalama. */
+function cumulative(rows: { wk: number; s: number; c: number }[]) {
+  const sum = new Array(TREND_WEEKS).fill(0), cnt = new Array(TREND_WEEKS).fill(0);
+  let s0 = 0, c0 = 0;
+  for (const r of rows) {
+    const i = TREND_WEEKS - 1 + Number(r.wk); // wk: 0 = bu hafta, -1 = geçen hafta...
+    if (i < 0) { s0 += Number(r.s); c0 += Number(r.c); } else if (i < TREND_WEEKS) { sum[i] += Number(r.s); cnt[i] += Number(r.c); }
+  }
+  const out: (number | null)[] = [];
+  for (let i = 0; i < TREND_WEEKS; i++) { s0 += sum[i]; c0 += cnt[i]; out.push(c0 ? s0 / c0 : null); }
+  return out;
+}
+
+const delta = (recent: number | null, rn: number, prior: number | null, pn: number) =>
+  recent != null && prior != null && rn >= 2 && pn >= 2 ? recent - prior : null;
+
+export async function ratingTrend(db: Db) {
+  const t = now(), cut = t - 30 * 86400;
+  const wk = `FLOOR((created_at - ${t}) / ${WEEK}.0)::int`;
+  const [models, site, siteAgg, topics] = await db.batch([
+    db.prepare(`SELECT category, brand, brand_slug, MIN(model) AS model, model_slug, AVG(overall)::float8 AS avg, COUNT(*)::int AS n,
+      (AVG(overall) FILTER (WHERE created_at > ?))::float8 AS recent, (COUNT(*) FILTER (WHERE created_at > ?))::int AS rn,
+      (AVG(overall) FILTER (WHERE created_at <= ?))::float8 AS prior, (COUNT(*) FILTER (WHERE created_at <= ?))::int AS pn
+      FROM ya_reviews WHERE status='live' AND overall IS NOT NULL GROUP BY category, brand, brand_slug, model_slug
+      HAVING COUNT(*) FILTER (WHERE created_at > ?) > 0`).bind(cut, cut, cut, cut, cut),
+    db.prepare(`SELECT ${wk} AS wk, SUM(overall)::int AS s, COUNT(*)::int AS c FROM ya_reviews WHERE status='live' AND overall IS NOT NULL GROUP BY 1`),
+    db.prepare(`SELECT AVG(overall)::float8 AS avg, COUNT(*)::int AS n, (AVG(overall) FILTER (WHERE created_at > ?))::float8 AS recent, (COUNT(*) FILTER (WHERE created_at > ?))::int AS rn,
+      (AVG(overall) FILTER (WHERE created_at <= ?))::float8 AS prior, (COUNT(*) FILTER (WHERE created_at <= ?))::int AS pn FROM ya_reviews WHERE status='live' AND overall IS NOT NULL`).bind(cut, cut, cut, cut),
+    db.prepare(`SELECT s.topic, AVG(s.stars)::float8 AS avg, COUNT(*)::int AS n,
+      (AVG(s.stars) FILTER (WHERE r.created_at > ?))::float8 AS recent, (COUNT(*) FILTER (WHERE r.created_at > ?))::int AS rn,
+      (AVG(s.stars) FILTER (WHERE r.created_at <= ?))::float8 AS prior, (COUNT(*) FILTER (WHERE r.created_at <= ?))::int AS pn
+      FROM ya_scores s JOIN ya_reviews r ON r.id=s.review_id AND r.status='live' WHERE s.category='otomobil' GROUP BY s.topic`).bind(cut, cut, cut, cut),
+  ]);
+  const rows = (models.results as unknown as TrendModel[]).map((r) => ({ ...r, delta: delta(r.recent, r.rn, r.prior, r.pn), series: [] as (number | null)[] }));
+  // Gündemdekiler: son 30 günde en çok puan alanlar.
+  const hot = [...rows].sort((a, b) => b.rn - a.rn || b.n - a.n).slice(0, 6);
+  if (hot.length) {
+    const cond = hot.map(() => "(category=? AND brand_slug=? AND model_slug=?)").join(" OR ");
+    const series = (await db.prepare(`SELECT category || '/' || brand_slug || '/' || model_slug AS k, ${wk} AS wk, SUM(overall)::int AS s, COUNT(*)::int AS c FROM ya_reviews WHERE status='live' AND overall IS NOT NULL AND (${cond}) GROUP BY 1, 2`)
+      .bind(...hot.flatMap((h) => [h.category, h.brand_slug, h.model_slug])).all<{ k: string; wk: number; s: number; c: number }>()).results;
+    for (const h of hot) h.series = cumulative(series.filter((x) => x.k === `${h.category}/${h.brand_slug}/${h.model_slug}`));
+  }
+  const movers = rows.filter((r) => r.delta != null && Math.abs(r.delta) >= 0.05);
+  const a = (siteAgg.results[0] ?? {}) as Record<string, number | null>;
+  return {
+    hot,
+    up: movers.filter((r) => r.delta! > 0).sort((x, y) => y.delta! - x.delta!).slice(0, 5),
+    down: movers.filter((r) => r.delta! < 0).sort((x, y) => x.delta! - y.delta!).slice(0, 5),
+    index: {
+      avg: a.avg ?? null, n: Number(a.n ?? 0), rn: Number(a.rn ?? 0),
+      delta: delta(a.recent ?? null, Number(a.rn ?? 0), a.prior ?? null, Number(a.pn ?? 0)),
+      series: cumulative(site.results as { wk: number; s: number; c: number }[]),
+    },
+    topics: (topics.results as Record<string, number | null>[]).map((r) => ({
+      topic: String(r.topic), avg: Number(r.avg), n: Number(r.n), delta: delta(r.recent, Number(r.rn), r.prior, Number(r.pn)),
+    })) as TopicTrend[],
+  };
+}
+export type RatingTrend = Awaited<ReturnType<typeof ratingTrend>>;

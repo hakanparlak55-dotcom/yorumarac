@@ -3,7 +3,7 @@ import { getCookie, setCookie } from "hono/cookie";
 import type { Child } from "hono/jsx";
 import {
   againBoard, brandRatings, brandStats, categoryCounts, modelCounts, modelIssues, modelKey, modelReviews,
-  modelStats, myVotes, now, pollStats, ranking, recentReviews, siteTotals, topIssues, withScores,
+  modelStats, myVotes, now, pollStats, ranking, ratingTrend, recentReviews, topIssues, withScores,
 } from "./db.js";
 import { MIN_TOPICS, topicsFor } from "./data/topics.js";
 import { PollWidget } from "./views/components.js";
@@ -103,16 +103,16 @@ async function boardWithNames(db: Db) {
 
 app.get("/", async (c) => {
   const db = getDb();
-  const [latest, issues, board, counts, totals, top] = await Promise.all([
-    recentReviews(db, 6).then((r) => withScores(db, r)), topIssues(db, 5), boardWithNames(db), categoryCounts(db), siteTotals(db),
-    ranking(db, "otomobil", "genel", "model", 8),
+  const [latest, issues, board, counts, top, trend] = await Promise.all([
+    recentReviews(db, 6).then((r) => withScores(db, r)), topIssues(db, 5), boardWithNames(db), categoryCounts(db),
+    ranking(db, "otomobil", "genel", "model", 8), ratingTrend(db),
   ]);
   const voter = c.get("voter");
   const [helpfulMine, metooMine] = await Promise.all([
     myVotes(db, voter, "helpful", latest.map((r) => String(r.id))),
     myVotes(db, voter, "metoo", issues.map((i) => String(i.id))),
   ]);
-  return page(c, SITE, "/", <Home latest={latest} issues={issues} board={board} counts={counts} totals={totals} helpfulMine={helpfulMine} metooMine={metooMine} top={top} />);
+  return page(c, SITE, "/", <Home latest={latest} issues={issues} board={board} counts={counts} helpfulMine={helpfulMine} metooMine={metooMine} top={top} trend={trend} />);
 });
 
 app.get("/kategoriler", async (c) => page(c, "Araç kategorileri", "/kategoriler", <CategoriesPage counts={await categoryCounts(getDb())} />));

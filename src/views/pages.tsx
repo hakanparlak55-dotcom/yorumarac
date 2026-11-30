@@ -1,4 +1,4 @@
-import type { Issue, ModelStats, RankRow, Rating, Review, TopicScore } from "../db.js";
+import type { Issue, ModelStats, RankRow, Rating, RatingTrend, Review, TopicScore } from "../db.js";
 import { MIN_TOPICS, topicsFor } from "../data/topics.js";
 import { categories, type Category, modelsFor, slugify } from "../data/categories.js";
 import { IssueRow, modelHref, PollWidget, RatingLine, ReviewCard, Scorecard, StarInput, Stars } from "./components.js";
@@ -14,53 +14,92 @@ const popular: [string, string, string][] = [
 
 export function Home(p: {
   latest: Review[]; issues: Issue[]; board: { target: string; name: string; yes: number; total: number }[];
-  counts: Record<string, number>; totals: { reviews: number; issues: number; votes: number };
-  helpfulMine: Record<string, number>; metooMine: Record<string, number>; top: RankRow[];
+  counts: Record<string, number>; helpfulMine: Record<string, number>; metooMine: Record<string, number>;
+  top: RankRow[]; trend: RatingTrend;
 }) {
+  const t = p.trend;
+  const carTopics = topicsFor("otomobil");
+  const topicRows = carTopics.map((tp) => ({ tp, s: t.topics.find((x) => x.topic === tp.key) })).filter((r) => r.s && r.s.n);
   return (
     <>
       <section class="hero">
-        <div class={`wrap hero-grid${p.board.length ? "" : " solo"}`}>
+        <div class="wrap hero-grid">
           <div class="hero-copy">
-            <h1>Aracını en iyi, onu kullanan anlatır.</h1>
+            <h1>Araç puanlama yap</h1>
             <form class="plate-search" action="/ara" method="get" role="search">
               <label class="sr" for="big-q">Marka veya model</label>
               <span class="plate-tr" aria-hidden="true">TR</span>
-              <input id="big-q" name="q" type="search" placeholder="Marka veya model yaz" autocomplete="off" />
+              <input id="big-q" name="q" type="search" placeholder="Marka veya model" autocomplete="off" />
               <button class="btn btn-blue" type="submit">Ara</button>
             </form>
             <ul class="chips" aria-label="Çok aranan modeller">
               {popular.map(([c, b, m]) => <li><a href={modelHref(c, slugify(b), slugify(m))}>{b} {m}</a></li>)}
             </ul>
           </div>
-          {p.board.length ? (
-          <aside class="hero-board" aria-labelledby="board-h">
-            <h2 id="board-h">Alır mıydın?</h2>
-              <ol class="board">
-                {p.board.map((r) => {
-                  const pct = Math.round((r.yes / r.total) * 100);
-                  return (
-                    <li>
-                      <a href={"/" + r.target}>
-                        <span class="board-name">{r.name}</span>
-                        <span class="board-bar"><i style={`width:${pct}%`} /></span>
-                        <b>%{pct}</b>
-                        <small>{r.total} oy</small>
-                      </a>
-                    </li>
-                  );
-                })}
-              </ol>
-          </aside>
-          ) : null}
+          <IndexCard index={t.index} />
         </div>
       </section>
+
+      {t.hot.length ? (
+        <section class="wrap section" aria-labelledby="trend-h">
+          <div class="sec-head">
+            <h2 id="trend-h">Puan trendi</h2>
+            <a href="/puan-siralamasi">Sıralama</a>
+          </div>
+          <div class={`trend-wrap${t.up.length || t.down.length ? "" : " solo"}`}>
+            <ul class="hot-grid">
+              {t.hot.map((h) => (
+                <li>
+                  <a href={`/${h.category}/${h.brand_slug}/${h.model_slug}`}>
+                    <Plate text={`${h.brand} ${h.model}`.toUpperCase()} size="s" as="span" />
+                    <span class="hot-row">
+                      <b class="hot-avg">{fmt1(h.avg)}</b>
+                      <Stars value={h.avg} size="s" />
+                      <TrendDelta value={h.delta} />
+                    </span>
+                    <Spark values={h.series} delta={h.delta} />
+                    <small>{h.n} puan · son 30 günde {h.rn}</small>
+                  </a>
+                </li>
+              ))}
+            </ul>
+            {t.up.length || t.down.length ? (
+              <div class="movers-box">
+                {t.up.length ? <MoverList title="Yükselenler" rows={t.up} /> : null}
+                {t.down.length ? <MoverList title="Düşenler" rows={t.down} /> : null}
+                <p class="note">Son 30 günün ortalaması, öncesiyle karşılaştırılır.</p>
+              </div>
+            ) : null}
+          </div>
+        </section>
+      ) : null}
+
+      {topicRows.length ? (
+        <section class="wrap section" aria-labelledby="topic-h">
+          <div class="sec-head">
+            <h2 id="topic-h">Konu endeksi</h2>
+            <span class="sec-note">Tüm otomobiller</span>
+          </div>
+          <ul class="topic-index">
+            {topicRows.map(({ tp, s }) => (
+              <li class={`tier-${Math.round(s!.avg)}`}>
+                <a href={`/puan-siralamasi?kategori=otomobil&konu=${tp.key}`}>
+                  <span class="ti-label">{tp.label}</span>
+                  <b class="ti-val">{fmt1(s!.avg)}</b>
+                  <Stars value={s!.avg} size="s" />
+                  <span class="ti-foot"><TrendDelta value={s!.delta} /><small>{s!.n} puan</small></span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       {p.top.length ? (
         <section class="wrap section" aria-labelledby="top-h">
           <div class="sec-head">
-            <h2 id="top-h">En yüksek puanlı otomobiller</h2>
-            <a href="/puan-siralamasi">Tüm sıralama</a>
+            <h2 id="top-h">En iyiler</h2>
+            <a href="/puan-siralamasi">Tümü</a>
           </div>
           <RankList rows={p.top} by="model" />
         </section>
@@ -82,10 +121,30 @@ export function Home(p: {
           {p.latest.length ? (
             <div class="review-list">{p.latest.map((r) => <ReviewCard r={r} showVehicle voted={p.helpfulMine[String(r.id)] != null} />)}</div>
           ) : (
-            <Empty title="İlk puanı sen ver" text="Kullandığın aracın motoruna, şanzımanına, kaportasına ayrı ayrı yıldız ver; sonra gelenler buna bakarak karar verecek." href="/yorum-yaz" cta="Puan ver" />
+            <Empty title="İlk puanı sen ver" text="Aracının motoruna, şanzımanına, kaportasına ayrı ayrı yıldız ver." href="/yorum-yaz" cta="Puan ver" />
           )}
         </div>
         <aside class="side">
+          {p.board.length ? (
+            <section class="side-box" aria-labelledby="board-h">
+              <h2 id="board-h">Alır mıydın?</h2>
+              <ol class="board">
+                {p.board.map((r) => {
+                  const pct = Math.round((r.yes / r.total) * 100);
+                  return (
+                    <li>
+                      <a href={"/" + r.target}>
+                        <span class="board-name">{r.name}</span>
+                        <span class="board-bar"><i style={`width:${pct}%`} /></span>
+                        <b>%{pct}</b>
+                        <small>{r.total} oy</small>
+                      </a>
+                    </li>
+                  );
+                })}
+              </ol>
+            </section>
+          ) : null}
           {p.issues.length ? (
             <section class="side-box" aria-labelledby="iss-h">
               <h2 id="iss-h">Kronik sorunlar</h2>
@@ -97,6 +156,86 @@ export function Home(p: {
         </aside>
       </section>
     </>
+  );
+}
+
+/** Sitedeki tüm puanların ortalaması ve 12 haftalık seyri. */
+function IndexCard(p: { index: RatingTrend["index"] }) {
+  const i = p.index;
+  return (
+    <aside class="index-card" aria-labelledby="idx-h">
+      <div class="idx-top">
+        <h2 id="idx-h">Puan endeksi</h2>
+        <TrendDelta value={i.delta} />
+      </div>
+      {i.n && i.avg != null ? (
+        <>
+          <p class="idx-val"><b>{fmt1(i.avg)}</b><Stars value={i.avg} size="m" /></p>
+          <Spark values={i.series} big delta={i.delta} />
+          <p class="idx-axis"><span>12 hafta önce</span><span>Bugün</span></p>
+          <dl class="idx-stats">
+            <div><dt>Toplam puan</dt><dd>{i.n.toLocaleString("tr-TR")}</dd></div>
+            <div><dt>Son 30 gün</dt><dd>{i.rn.toLocaleString("tr-TR")}</dd></div>
+          </dl>
+        </>
+      ) : (
+        <div class="idx-empty">
+          <Spark values={[]} big />
+          <p>Endeks ilk puanlarla oluşur.</p>
+          <a class="btn btn-yellow" href="/yorum-yaz">Puan ver</a>
+        </div>
+      )}
+    </aside>
+  );
+}
+
+function MoverList(p: { title: string; rows: RatingTrend["up"] }) {
+  return (
+    <section>
+      <h3>{p.title}</h3>
+      <ol class="mover-list">
+        {p.rows.map((r) => (
+          <li><a href={`/${r.category}/${r.brand_slug}/${r.model_slug}`}><span>{r.brand} {r.model}</span><b>{fmt1(r.recent)}</b><TrendDelta value={r.delta} /></a></li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+/** Puan değişimi: ▲ 0,4 / ▼ 0,3 (yıldız cinsinden). */
+export function TrendDelta(p: { value: number | null }) {
+  if (p.value == null) return <span class="td eq" title="Karşılaştırmak için yeterli puan yok">–</span>;
+  const r = Math.round(p.value * 10) / 10;
+  if (r === 0) return <span class="td eq">■ 0,0</span>;
+  return <span class={`td ${r > 0 ? "up" : "dn"}`}>{r > 0 ? "▲" : "▼"} {fmt1(Math.abs(r))}</span>;
+}
+
+/** Küçük çizgi grafik: 1-5 arası değerler. Boş haftalar atlanır. */
+export function Spark(p: { values: (number | null)[]; big?: boolean; delta?: number | null }) {
+  const pts = p.values.map((v, i) => ({ v, i })).filter((x) => x.v != null) as { v: number; i: number }[];
+  const n = Math.max(1, p.values.length - 1);
+  const x = (i: number) => (i / n) * 100;
+  // Dikey ölçek veriye göre: en az 1 yıldızlık aralık, böylece küçük değişimler de görünür.
+  const vs = pts.map((q) => q.v);
+  let lo = vs.length ? Math.min(...vs) : 1, hi = vs.length ? Math.max(...vs) : 5;
+  if (hi - lo < 1) { const m = (hi + lo) / 2; lo = m - 0.5; hi = m + 0.5; }
+  lo = Math.max(1, lo - 0.1); hi = Math.min(5, hi + 0.1);
+  const y = (v: number) => 4 + (1 - (v - lo) / (hi - lo || 1)) * 32;
+  const d = p.delta ?? (pts.length > 1 ? pts[pts.length - 1].v - pts[0].v : 0);
+  const dir = Math.abs(d) < 0.05 ? 0 : Math.sign(d);
+  const line = pts.map((q) => `${x(q.i).toFixed(1)},${y(q.v).toFixed(1)}`).join(" ");
+  const mid = (lo + hi) / 2;
+  return (
+    <svg class={`spark${p.big ? " big" : ""} ${dir > 0 ? "up" : dir < 0 ? "dn" : "eq"}`} viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true">
+      <line x1="0" x2="100" y1={y(mid)} y2={y(mid)} class="spark-mid" />
+      {pts.length > 1 ? (
+        <>
+          <polygon points={`${x(pts[0].i)},40 ${line} ${x(pts[pts.length - 1].i)},40`} class="spark-area" />
+          <polyline points={line} class="spark-line" />
+        </>
+      ) : null}
+      {pts.length ? <circle cx={x(pts[pts.length - 1].i)} cy={y(pts[pts.length - 1].v)} r="2.2" class="spark-dot" /> : null}
+    </svg>
   );
 }
 
